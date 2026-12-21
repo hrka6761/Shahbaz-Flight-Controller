@@ -1,13 +1,11 @@
-# Main application entry
+# Firmware boot integration (T8.5)
 
-## Responsibility
+The ordered boot contract is:
 
-`app_main.cpp` is the ESP-IDF application entry point. In T0.3 it intentionally remains empty apart from compile-time board integration; complete module startup and task wiring belong to T8.5.
+1. Initialize NVS, HRT, GPIO, I2C and PWM with actuator outputs held disarmed.
+2. Initialize uORB and load parameters.
+3. Start WorkQueues only after the ESP-IDF internal task/core inventory and timing measurements are recorded.
+4. Start sensor drivers, sensor validation, EKF, land detector, control modules, allocator, manual control, Commander, Wi-Fi link and LEDs.
+5. Publish valid status only after each module reports ready; on any startup failure keep actuator outputs disarmed and expose the failing stage.
 
-## Build and verification
-
-The ESP-IDF root project registers the board component from `boards/esp32s3_n16r8/`. `main` depends on the board constants and does not own sensor, control or communication logic. Build with the project's pinned ESP-IDF environment; no flashing is required for T0.3.
-
-## Dependencies
-
-`main` may depend on board configuration and platform/module startup code. It must not duplicate GPIO assignments or implement driver behavior.
+This is the integration contract, not an implemented `app_main`. Do not report dual-core stability, memory/CPU headroom, stack margins or post-boot allocation behavior until measured on the board.
