@@ -1,0 +1,4 @@
+#include <gtest/gtest.h>
+#include "shahbaz/modules/ekf/EkfModule.hpp"
+TEST(EkfModule, BlendsTofContinuouslyAndFallsBackWhenStale){shahbaz::modules::ekf::EkfModule ekf{{0.3F,1.5F,200000}};shahbaz::msg::VehicleAirData b{};b.valid=true;b.timestamp_sample=100;b.baro_alt_rel_m=1.0F;shahbaz::msg::DistanceSensor t{};t.valid=true;t.timestamp_sample=100;t.current_distance_m=0.5F;t.signal_quality=100;shahbaz::msg::VehicleLocalPosition p{};ASSERT_TRUE(ekf.update_position(b,t,200,p));EXPECT_LT(-p.z_m,1.0F);EXPECT_TRUE(p.hagl_valid);t.timestamp_sample=0;ASSERT_TRUE(ekf.update_position(b,t,300000,p));EXPECT_FLOAT_EQ(p.z_m,-1.0F);EXPECT_FALSE(p.hagl_valid);}
+TEST(EkfModule, InvalidBarometerDoesNotProducePosition){shahbaz::modules::ekf::EkfModule ekf;shahbaz::msg::VehicleAirData b{};shahbaz::msg::DistanceSensor t{};shahbaz::msg::VehicleLocalPosition p{};EXPECT_FALSE(ekf.update_position(b,t,100,p));EXPECT_FALSE(p.valid);}
