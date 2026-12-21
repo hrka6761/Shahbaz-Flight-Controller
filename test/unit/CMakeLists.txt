@@ -199,3 +199,9 @@ shahbaz_add_unit_test(shahbaz_wifi_link_test
 target_include_directories(shahbaz_wifi_link_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
+
+shahbaz_add_unit_test(shahbaz_manual_control_test
+    SOURCES manual_control_test.cpp)
+target_include_directories(shahbaz_manual_control_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/manual_control/include")
