@@ -63,3 +63,9 @@ target_include_directories(shahbaz_drivers_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/drivers/include"
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
+
+shahbaz_add_unit_test(shahbaz_sensor_calibration_test
+    SOURCES sensor_calibration_test.cpp)
+target_include_directories(shahbaz_sensor_calibration_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/sensor_calibration/include")
