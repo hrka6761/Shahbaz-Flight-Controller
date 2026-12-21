@@ -104,3 +104,12 @@ target_include_directories(shahbaz_vl53l0x_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/distance_sensor/vl53l0x/include"
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
+
+shahbaz_add_unit_test(shahbaz_sht30_test
+    SOURCES sht30_test.cpp)
+target_include_directories(shahbaz_sht30_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/systemlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/hygrometer/sht30/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")
