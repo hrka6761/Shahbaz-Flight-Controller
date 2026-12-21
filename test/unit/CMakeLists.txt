@@ -28,3 +28,13 @@ shahbaz_add_unit_test(shahbaz_messages_test
     SOURCES messages_test.cpp)
 target_include_directories(shahbaz_messages_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg")
+
+find_package(Threads REQUIRED)
+shahbaz_add_unit_test(shahbaz_uorb_test
+    SOURCES uorb_test.cpp
+    LIBRARIES Threads::Threads)
+target_include_directories(shahbaz_uorb_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")
