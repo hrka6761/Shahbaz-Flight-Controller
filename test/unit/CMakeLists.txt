@@ -186,3 +186,10 @@ shahbaz_add_unit_test(shahbaz_flight_mode_manager_test
 target_include_directories(shahbaz_flight_mode_manager_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/flight_mode_manager/tasks/include")
+
+shahbaz_add_unit_test(shahbaz_control_allocator_module_test
+    SOURCES control_allocator_module_test.cpp)
+target_include_directories(shahbaz_control_allocator_module_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/control_allocation/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/control_allocator/include")
