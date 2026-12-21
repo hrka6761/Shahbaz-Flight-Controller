@@ -120,3 +120,12 @@ target_include_directories(shahbaz_pwm_out_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/pwm_out/include")
+
+shahbaz_add_unit_test(shahbaz_status_leds_test
+    SOURCES status_leds_test.cpp)
+target_include_directories(shahbaz_status_leds_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/drivers/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/lights/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")

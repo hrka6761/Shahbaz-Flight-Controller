@@ -1,0 +1,4 @@
+﻿#include <gtest/gtest.h>
+#include "fake_platform.hpp"
+#include "shahbaz/drivers/lights/StatusLeds.hpp"
+TEST(StatusLeds, ValidHeartbeatIsGreenOnlyAndInvalidLinkBlinksRed){shahbaz::test::FakeGpio gpio;shahbaz::drivers::lights::StatusLeds leds{gpio};ASSERT_EQ(leds.init(),shahbaz::platform::GpioStatus::Ok);bool green=false,red=false;ASSERT_EQ(leds.update(true,true,0),shahbaz::platform::GpioStatus::Ok);ASSERT_EQ(gpio.read(10,green),shahbaz::platform::GpioStatus::Ok);ASSERT_EQ(gpio.read(11,red),shahbaz::platform::GpioStatus::Ok);EXPECT_TRUE(green);EXPECT_FALSE(red);ASSERT_EQ(leds.update(false,true,1),shahbaz::platform::GpioStatus::Ok);ASSERT_EQ(gpio.read(10,green),shahbaz::platform::GpioStatus::Ok);ASSERT_EQ(gpio.read(11,red),shahbaz::platform::GpioStatus::Ok);EXPECT_FALSE(green);EXPECT_TRUE(red);ASSERT_EQ(leds.update(true,false,500000),shahbaz::platform::GpioStatus::Ok);ASSERT_EQ(gpio.read(11,red),shahbaz::platform::GpioStatus::Ok);EXPECT_FALSE(red);}
