@@ -1,0 +1,16 @@
+/** @file WifiLink.hpp @brief Fixed-state session ownership, replay gate, heartbeat and RSSI policy. */
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include "messages.hpp"
+namespace shahbaz::modules::wifi_link {
+class Authenticator{public:virtual ~Authenticator()=default;virtual bool verify(std::uint32_t session,std::uint32_t seq,const std::uint8_t* payload,std::size_t length,const std::uint8_t* tag,std::size_t tag_length)const noexcept=0;};
+enum class Status:std::uint8_t{Ok,Unauthenticated,NotOwner,Replay,Invalid};
+class SessionManager final{public:bool acquire(std::uint32_t client,std::uint32_t session,bool authenticated)noexcept{if(!authenticated||client==0||session==0)return false;if(owner_!=0&&owner_!=client)return false;owner_=client;session_=session;return true;}void release(std::uint32_t client)noexcept{if(owner_==client){owner_=0;session_=0;}}[[nodiscard]]bool owns(std::uint32_t client,std::uint32_t session)const noexcept{return owner_==client&&session_==session&&owner_!=0;}[[nodiscard]]std::uint32_t owner()const noexcept{return owner_;}private:std::uint32_t owner_{0},session_{0};};
+class ProtocolCodec final{public:ProtocolCodec(const SessionManager& sessions,const Authenticator& auth)noexcept:sessions_(sessions),auth_(auth){}[[nodiscard]]Status accept(std::uint32_t client,std::uint32_t session,std::uint32_t seq,const std::uint8_t* payload,std::size_t length,const std::uint8_t* tag,std::size_t tag_length)noexcept{if(payload==nullptr||tag==nullptr||length==0||tag_length==0)return Status::Invalid;if(!sessions_.owns(client,session))return Status::NotOwner;if(session==last_session_&&seq<=last_seq_)return Status::Replay;if(!auth_.verify(session,seq,payload,length,tag,tag_length))return Status::Unauthenticated;last_session_=session;last_seq_=seq;return Status::Ok;}void reset_replay()noexcept{last_seq_=0;last_session_=0;}private:const SessionManager& sessions_;const Authenticator& auth_;std::uint32_t last_seq_{0},last_session_{0};};
+enum class RssiClass:std::uint8_t{Good,Weak,Critical};
+struct RssiThresholds final{std::int8_t good_dbm{-60},weak_dbm{-75};};
+[[nodiscard]]inline RssiClass classify_rssi(std::int8_t rssi,RssiThresholds t={})noexcept{return rssi>=t.good_dbm?RssiClass::Good:rssi>=t.weak_dbm?RssiClass::Weak:RssiClass::Critical;}
+class HeartbeatMonitor final{public:explicit HeartbeatMonitor(std::uint64_t timeout_us=1000000U)noexcept:timeout_(timeout_us){}void authenticated_heartbeat(std::uint64_t now)noexcept{last_=now;seen_=true;}[[nodiscard]]msg::LinkStatus status(std::uint64_t now,std::uint32_t client,std::int8_t rssi,RssiThresholds thresholds={})const noexcept{msg::LinkStatus s{};s.timestamp=now;s.timestamp_sample=seen_?last_:0;s.rssi_dbm=rssi;s.signal_quality=classify_rssi(rssi,thresholds)==RssiClass::Good?msg::SignalQuality::Good:classify_rssi(rssi,thresholds)==RssiClass::Weak?msg::SignalQuality::Weak:msg::SignalQuality::Critical;s.active_client_id=client;s.heartbeat_valid=seen_&&now>=last_&&now-last_<=timeout_;s.connected=s.heartbeat_valid;s.comms_lost_ms=seen_&&now>=last_?static_cast<std::uint32_t>((now-last_)/1000U):0;s.valid=true;return s;}private:std::uint64_t timeout_,last_{0};bool seen_{false};};
+} // namespace shahbaz::modules::wifi_link
