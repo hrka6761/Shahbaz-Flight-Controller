@@ -1,4 +1,4 @@
-﻿# Shahbaz Flight Controller
+# Shahbaz Flight Controller
 
 شهباز یک فریمور کنترل پرواز برای کوادکوپتر است. هدف نسخهٔ ۱ (MVP) کنترل مستقیم از اپلیکیشن اندروید از راه Wi-Fi، تثبیت پرواز روی خود پرنده، حفظ ارتفاع، برخاستن/فرود دستی و خودکار و نمایش وضعیت پرواز است. محدوده و معیارهای محصول در [`docs/shahbaz_PRD_v1.md`](docs/shahbaz_PRD_v1.md) تعریف شده‌اند.
 
@@ -28,7 +28,15 @@
 
 مرجع انتخاب کار و ترتیب توسعه [`docs/DEVELOPMENT_ROADMAP_v1.md`](docs/DEVELOPMENT_ROADMAP_v1.md)، شرح و معیار پذیرش تسک‌ها [`docs/TASK_LIST_FlightController_v1.md`](docs/TASK_LIST_FlightController_v1.md)، و وضعیت جاری [`docs/TASK_TRACKER_FlightController_v1.md`](docs/TASK_TRACKER_FlightController_v1.md) است. هر تسک با Host-first و TDD انجام می‌شود و تنها پس از اجرای آزمون‌های تعریف‌شده، بازبینی و ثبت شواهد قابل پذیرش است.
 
-قرارداد زبان و قواعد کدنویسی در [`CODING_STANDARDS.md`](CODING_STANDARDS.md) و لایه‌بندی سامانه در [`ARCHITECTURE.md`](ARCHITECTURE.md) آمده‌اند. دستورات build پس از آماده‌شدن زیرساخت `T0.2` در همین فایل تکمیل خواهند شد.
+قرارداد زبان و قواعد کدنویسی در [`CODING_STANDARDS.md`](CODING_STANDARDS.md) و لایه‌بندی سامانه در [`ARCHITECTURE.md`](ARCHITECTURE.md) آمده‌اند. برای ساخت و آزمون Host به CMake 3.20+، کامپایلر C++17 و دسترسی شبکه در پیکربندی اول نیاز است تا GoogleTest دریافت شود:
+
+```powershell
+cmake -S . -B build -DSHAHBAZ_BUILD_HOST=ON -DSHAHBAZ_ENABLE_SANITIZERS=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+ASan و UBSan با GCC/Clang فعال می‌شوند. جزئیات و محدودیت MSVC در [`cmake/README.md`](cmake/README.md) آمده است.
 
 ## مستندات
 
