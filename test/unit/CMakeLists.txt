@@ -173,3 +173,10 @@ target_include_directories(shahbaz_mc_att_control_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_att_control/include")
+
+shahbaz_add_unit_test(shahbaz_mc_pos_control_test
+    SOURCES mc_pos_control_test.cpp)
+target_include_directories(shahbaz_mc_pos_control_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_pos_control/include")
