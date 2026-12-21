@@ -211,3 +211,10 @@ shahbaz_add_unit_test(shahbaz_health_checks_test
 target_include_directories(shahbaz_health_checks_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/health_checks/include")
+
+shahbaz_add_unit_test(shahbaz_commander_test
+    SOURCES commander_test.cpp)
+target_include_directories(shahbaz_commander_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/health_checks/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/failsafe/include")
