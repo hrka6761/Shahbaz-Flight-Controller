@@ -152,3 +152,9 @@ target_include_directories(shahbaz_ekf_module_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/core/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/aid_sources/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/include")
+
+shahbaz_add_unit_test(shahbaz_land_detector_test
+    SOURCES land_detector_test.cpp)
+target_include_directories(shahbaz_land_detector_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/land_detector/include")
