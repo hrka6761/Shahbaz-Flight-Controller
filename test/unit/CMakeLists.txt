@@ -96,3 +96,11 @@ target_include_directories(shahbaz_ms5611_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/drivers/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/barometer/ms5611/include")
+
+shahbaz_add_unit_test(shahbaz_vl53l0x_test
+    SOURCES vl53l0x_test.cpp)
+target_include_directories(shahbaz_vl53l0x_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/distance_sensor/vl53l0x/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")

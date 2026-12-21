@@ -1,0 +1,5 @@
+#include <gtest/gtest.h>
+#include "fake_platform.hpp"
+#include "shahbaz/drivers/vl53l0x/VL53L0X.hpp"
+TEST(VL53L0X, ValidatesRangeStatusQualityAndFreshness){shahbaz::msg::DistanceSensor m{};EXPECT_EQ(shahbaz::drivers::vl53l0x::VL53L0X::make_message(0,850,30,2000,90,100,110,20,m),shahbaz::drivers::vl53l0x::Status::Ok);EXPECT_NEAR(m.current_distance_m,0.85F,1e-6F);EXPECT_FALSE(shahbaz::drivers::vl53l0x::VL53L0X::make_message(1,850,30,2000,90,100,110,20,m)==shahbaz::drivers::vl53l0x::Status::Ok);EXPECT_EQ(shahbaz::drivers::vl53l0x::VL53L0X::make_message(0,850,30,2000,90,100,200,20,m),shahbaz::drivers::vl53l0x::Status::Stale);EXPECT_FALSE(m.valid);}
+TEST(VL53L0X, XshutIsOptionalAndConfiguredOnlyWhenPresent){shahbaz::test::FakeGpio gpio;shahbaz::drivers::vl53l0x::VL53L0X sensor{&gpio};EXPECT_EQ(sensor.set_shutdown(false),shahbaz::drivers::vl53l0x::Status::Ok);EXPECT_EQ(sensor.set_shutdown(true),shahbaz::drivers::vl53l0x::Status::Ok);shahbaz::drivers::vl53l0x::VL53L0X without_gpio;EXPECT_EQ(without_gpio.set_shutdown(false),shahbaz::drivers::vl53l0x::Status::GpioError);}
