@@ -46,3 +46,12 @@ target_include_directories(shahbaz_work_queue_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/work_queue/include"
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
+
+shahbaz_add_unit_test(shahbaz_parameters_test
+    SOURCES parameters_test.cpp)
+target_include_directories(shahbaz_parameters_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/parameters/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")
