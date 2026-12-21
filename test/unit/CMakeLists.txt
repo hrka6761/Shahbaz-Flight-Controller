@@ -18,3 +18,8 @@ shahbaz_add_unit_test(shahbaz_mathlib_test
     SOURCES mathlib_test.cpp)
 target_include_directories(shahbaz_mathlib_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include")
+
+shahbaz_add_unit_test(shahbaz_systemlib_test
+    SOURCES systemlib_test.cpp)
+target_include_directories(shahbaz_systemlib_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/systemlib/include")
