@@ -13,3 +13,8 @@ shahbaz_add_unit_test(shahbaz_platform_contracts_test
 target_include_directories(shahbaz_platform_contracts_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
+
+shahbaz_add_unit_test(shahbaz_mathlib_test
+    SOURCES mathlib_test.cpp)
+target_include_directories(shahbaz_mathlib_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include")
