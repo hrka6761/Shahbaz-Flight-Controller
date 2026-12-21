@@ -158,3 +158,11 @@ shahbaz_add_unit_test(shahbaz_land_detector_test
 target_include_directories(shahbaz_land_detector_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/land_detector/include")
+
+shahbaz_add_unit_test(shahbaz_mc_rate_control_test
+    SOURCES mc_rate_control_test.cpp)
+target_include_directories(shahbaz_mc_rate_control_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/pid/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_rate_control/include")
