@@ -38,6 +38,8 @@ ctest --test-dir build --output-on-failure
 
 ASan و UBSan با GCC/Clang فعال می‌شوند. جزئیات و محدودیت MSVC در [`cmake/README.md`](cmake/README.md) آمده است.
 
+برای هدف سخت‌افزاری، ESP-IDF 5.4.4 را فعال کنید و از ریشه پروژه `idf.py set-target esp32s3` و سپس `idf.py build` را اجرا کنید. تنظیمات بورد در `boards/esp32s3_n16r8/` قرار دارد؛ بیلد متقاطع تا در دسترس بودن سورس ESP-IDF قابل تأیید نیست.
+
 ## مستندات
 
 مستندات مرجع سخت‌افزار و سیم‌کشی در [`docs/shahbaz_hardware_wiring_v1.md`](docs/shahbaz_hardware_wiring_v1.md) است. تصویرهای شماتیک SVG و PNG نیز کنار آن قرار دارند.

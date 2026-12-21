@@ -1,0 +1,9 @@
+# Shahbaz ESP32-S3-WROOM-1 N16R8 defaults (confirm exact module SKU before HIL).
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_TYPE_AUTO=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# FreeRTOS tick rate is intentionally left at the ESP-IDF default until task
+# rates and measured CPU load justify a board-specific change.

@@ -3,6 +3,10 @@
 cmake_minimum_required(VERSION 3.20)
 
 if(DEFINED ENV{IDF_PATH} AND NOT SHAHBAZ_BUILD_HOST)
+    set(EXTRA_COMPONENT_DIRS
+        "${CMAKE_CURRENT_LIST_DIR}/boards/esp32s3_n16r8")
+    set(SDKCONFIG_DEFAULTS
+        "${CMAKE_CURRENT_LIST_DIR}/boards/esp32s3_n16r8/sdkconfig.defaults")
     include($ENV{IDF_PATH}/tools/cmake/project.cmake)
     project(shahbaz_flight_controller)
 else()
