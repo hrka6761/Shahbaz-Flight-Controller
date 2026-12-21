@@ -80,3 +80,12 @@ shahbaz_add_unit_test(shahbaz_control_allocation_test
     SOURCES control_allocation_test.cpp)
 target_include_directories(shahbaz_control_allocation_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/control_allocation/include")
+
+shahbaz_add_unit_test(shahbaz_mpu6050_test
+    SOURCES mpu6050_test.cpp)
+target_include_directories(shahbaz_mpu6050_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/drivers/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/imu/mpu6050/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")
