@@ -89,3 +89,10 @@ target_include_directories(shahbaz_mpu6050_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/drivers/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/imu/mpu6050/include"
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
+
+shahbaz_add_unit_test(shahbaz_ms5611_test
+    SOURCES ms5611_test.cpp)
+target_include_directories(shahbaz_ms5611_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/drivers/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/barometer/ms5611/include")
