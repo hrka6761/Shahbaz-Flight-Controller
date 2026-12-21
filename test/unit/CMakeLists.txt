@@ -69,3 +69,9 @@ shahbaz_add_unit_test(shahbaz_sensor_calibration_test
 target_include_directories(shahbaz_sensor_calibration_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/sensor_calibration/include")
+
+shahbaz_add_unit_test(shahbaz_pid_test
+    SOURCES pid_test.cpp)
+target_include_directories(shahbaz_pid_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/pid/include")
