@@ -1,3 +1,7 @@
+#include <array>
+#include <cmath>
+#include <cstdint>
+
 #include <gtest/gtest.h>
 #include "shahbaz/drivers/ms5611/MS5611.hpp"
 TEST(MS5611, MatchesDatasheetReferenceVectorAndRejectsZeroAdc)

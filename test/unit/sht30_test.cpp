@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "fake_platform.hpp"
 #include "shahbaz/drivers/sht30/SHT30.hpp"
 TEST(SHT30, DecodesTemperatureHumidityAndRejectsEitherBadCrc)
 {

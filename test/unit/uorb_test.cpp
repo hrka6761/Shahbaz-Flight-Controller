@@ -139,7 +139,8 @@ TEST(UorbConcurrency, OneProducerAndMultipleConsumersSeeCoherent100kPublications
     std::atomic<bool> finished{false};
     std::atomic<bool> coherent{true};
 
-    const auto consume = [&coherent, &finished](auto& subscription) {
+    const auto consume = [&coherent, &finished](
+                             shahbaz::middleware::uorb::Subscription<StressMessage>& subscription) {
         StressMessage message{};
         while (!finished.load(std::memory_order_acquire) || subscription.updated()) {
             if (subscription.update(message) && message.inverse_sequence != ~message.sequence) {

@@ -19,7 +19,7 @@ protected:
     void updateParams() noexcept override { ++updates; }
 };
 
-struct Setup final {
+struct ParameterTestContext final {
     shahbaz::test::HostMutex topic_data, topic_callbacks;
     shahbaz::middleware::uorb::Topic<shahbaz::msg::ParameterUpdate> topic{
         shahbaz::msg::TopicId::ParameterUpdate, topic_data, topic_callbacks};
@@ -32,7 +32,7 @@ struct Setup final {
 
 TEST(Parameters, DefaultsLookupRangeAndNanValidation)
 {
-    Setup s;
+    ParameterTestContext s;
     shahbaz::middleware::parameters::ParamHandle<float> gain;
     EXPECT_EQ(s.registry.define_float("RATE_P", 0.2F, 0.0F, 2.0F, gain), shahbaz::middleware::parameters::ParamStatus::Ok);
     float value = 0.0F;
@@ -46,7 +46,7 @@ TEST(Parameters, DefaultsLookupRangeAndNanValidation)
 
 TEST(Parameters, SaveDefersWhileArmedAndLoadChecksVersion)
 {
-    Setup s;
+    ParameterTestContext s;
     shahbaz::middleware::parameters::ParamHandle<std::int32_t> mode;
     ASSERT_EQ(s.registry.define_int("MODE", 1, 0, 4, mode), shahbaz::middleware::parameters::ParamStatus::Ok);
     EXPECT_EQ(s.registry.load_all(), shahbaz::middleware::parameters::ParamStatus::VersionMismatch);
@@ -63,7 +63,7 @@ TEST(Parameters, SaveDefersWhileArmedAndLoadChecksVersion)
 
 TEST(Parameters, SetPublishesAndRefreshesModuleParamsImmediately)
 {
-    Setup s;
+    ParameterTestContext s;
     RefreshProbe module{s.topic};
     ASSERT_EQ(module.subscription_status(), shahbaz::middleware::uorb::TopicStatus::Ok);
     shahbaz::middleware::parameters::ParamHandle<float> value;

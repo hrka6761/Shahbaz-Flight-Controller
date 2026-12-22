@@ -1,20 +1,64 @@
-#include <cassert>
+#include <gtest/gtest.h>
+
 #include "shahbaz/modules/commander/Commander.hpp"
+
 using namespace shahbaz::modules::commander;
-int main(){
- FailsafeMachine f; FailsafeInput i{}; i.now=3000000; i.last_heartbeat=0;
- assert(f.update(i).state==FailsafeState::Normal); i.now=3000001;
- assert(f.update(i).state==FailsafeState::CommsLostHold); const auto entered=f.hold_start();
- i.now=entered+299999999; assert(f.update(i).state==FailsafeState::CommsLostHold);
- i.now=entered+300000000; assert(f.update(i).state==FailsafeState::LandAfterTimeout);
- FailsafeMachine baro; i={}; i.baro_valid=false; i.tof_valid=false;
- assert(baro.update(i).state==FailsafeState::CriticalUndefined);
- FailsafeMachine descend; i.tof_valid=true; i.tof_distance_m=1; i.tof_sample_time=100; i.now=100;
- const auto o=descend.update(i); assert(o.state==FailsafeState::TofFinalLand && o.tof_used);
- i.tof_sample_time=0; i.now=300000; assert(!descend.update(i).tof_used);
- Commander c; HealthResult healthy{}; assert(c.arm(healthy,10));
- FailsafeInput flight{}; flight.now=100; flight.landed=true; c.tick(flight);
- flight.now=200; flight.landed=false; c.tick(flight); flight.now=1200; c.tick(flight);
- assert(c.status().flight_time_ms==1);
- flight.now=2200; flight.landed=true; c.tick(flight); assert(!c.armed().armed && c.status().flight_time_ms==2);
+
+TEST(CommanderFailsafe, CommsLossHoldsThenRequestsLanding)
+{
+    FailsafeMachine failsafe;
+    FailsafeInput input{};
+    input.now = 3000000U;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::Normal);
+    input.now = 3000001U;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+    const auto entered = failsafe.hold_start();
+    input.now = entered + 299999999U;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+    input.now = entered + 300000000U;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::LandAfterTimeout);
+}
+
+TEST(CommanderFailsafe, SensorFailureUsesFreshTofOnly)
+{
+    FailsafeMachine baro;
+    FailsafeInput input{};
+    input.baro_valid = false;
+    input.tof_valid = false;
+    EXPECT_EQ(baro.update(input).state, FailsafeState::CriticalUndefined);
+
+    FailsafeMachine descend;
+    input.tof_valid = true;
+    input.tof_distance_m = 1.0F;
+    input.tof_sample_time = 100U;
+    input.now = 100U;
+    const auto output = descend.update(input);
+    EXPECT_EQ(output.state, FailsafeState::TofFinalLand);
+    EXPECT_TRUE(output.tof_used);
+    input.tof_sample_time = 0U;
+    input.now = 300000U;
+    EXPECT_FALSE(descend.update(input).tof_used);
+}
+
+TEST(Commander, ExplicitLandingDisarmsAndRecordsFlightTime)
+{
+    Commander commander;
+    HealthResult healthy{};
+    ASSERT_TRUE(commander.arm(healthy, 10U));
+    FailsafeInput flight{};
+    flight.now = 100U;
+    flight.landed = true;
+    commander.tick(flight);
+    flight.now = 200U;
+    flight.landed = false;
+    commander.tick(flight);
+    flight.now = 1200U;
+    commander.tick(flight);
+    EXPECT_EQ(commander.status().flight_time_ms, 1U);
+    ASSERT_TRUE(commander.request_auto_land(true));
+    flight.now = 2200U;
+    flight.landed = true;
+    commander.tick(flight);
+    EXPECT_FALSE(commander.armed().armed);
+    EXPECT_EQ(commander.status().flight_time_ms, 2U);
 }

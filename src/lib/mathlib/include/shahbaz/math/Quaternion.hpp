@@ -14,7 +14,7 @@
 
 namespace shahbaz::math {
 
-class Quatf;
+struct Quatf;
 
 /** @brief 3x3 body/world rotation matrix using the same ZYX Euler convention as Quatf. */
 class Dcmf final : public Matrix3f {

@@ -41,7 +41,7 @@ TEST(HostMutex, LockGuardLocksAndUnlocks)
 
 TEST(FakeI2cBus, InjectsTimeoutAndNack)
 {
-    shahbaz::test::FakeI2cBus bus;
+    shahbaz::test::FakeI2CBus bus;
     const std::uint8_t byte = 0xA5U;
     bus.set_next_status(shahbaz::platform::I2cStatus::Timeout);
     EXPECT_EQ(bus.write(0x68U, &byte, 1U, 1000U), shahbaz::platform::I2cStatus::Timeout);
