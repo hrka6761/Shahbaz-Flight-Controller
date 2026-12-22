@@ -1,0 +1,11 @@
+# Generated build trees
+/build/
+/build-idf/
+
+# Local ESP-IDF configuration; board defaults live under boards/
+/sdkconfig
+/sdkconfig.old
+
+# Local editor settings and a transient build log
+/.vscode/
+/build-idf-attempt.log

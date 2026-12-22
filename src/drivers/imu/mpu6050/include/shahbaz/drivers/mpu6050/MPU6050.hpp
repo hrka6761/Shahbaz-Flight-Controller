@@ -1,5 +1,6 @@
 /** @file MPU6050.hpp @brief Host-testable MPU6050 initialization, burst read and DRDY latch. */
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include "shahbaz/drivers/I2CDevice.hpp"
 #include "shahbaz/drivers/mpu6050/MPU6050_registers.hpp"
@@ -27,13 +28,13 @@ public:
         if(device_.read_regs(reg::kAccelXoutH,bytes,sizeof(bytes))!=platform::I2cStatus::Ok)return Status::BusError;
         const std::int16_t ax=word(bytes[0],bytes[1]),ay=word(bytes[2],bytes[3]),az=word(bytes[4],bytes[5]);const std::int16_t gx=word(bytes[8],bytes[9]),gy=word(bytes[10],bytes[11]),gz=word(bytes[12],bytes[13]);
         accel.timestamp=sample_time_us;accel.timestamp_sample=sample_time_us;accel.xyz_m_s2[0]=ax*reg::kGravity/reg::kAccelLsbPerG;accel.xyz_m_s2[1]=ay*reg::kGravity/reg::kAccelLsbPerG;accel.xyz_m_s2[2]=az*reg::kGravity/reg::kAccelLsbPerG;accel.valid=true;
-        gyro.timestamp=sample_time_us;gyro.timestamp_sample=sample_time_us;gyro.xyz_rad_s[0]=gx/reg::kGyroLsbPerDps*reg::kDegToRad;gyro.xyz_rad_s[1]=gy/reg::kGyroLsbPerDps*reg::kDegToRad;gyro.xyz_rad_s[2]=gz/reg::kGyroLsbPerDps*reg::kDegToRad;gyro.valid=true;drdy_pending_=false;return Status::Ok;
+        gyro.timestamp=sample_time_us;gyro.timestamp_sample=sample_time_us;gyro.xyz_rad_s[0]=gx/reg::kGyroLsbPerDps*reg::kDegToRad;gyro.xyz_rad_s[1]=gy/reg::kGyroLsbPerDps*reg::kDegToRad;gyro.xyz_rad_s[2]=gz/reg::kGyroLsbPerDps*reg::kDegToRad;gyro.valid=true;drdy_pending_.store(false,std::memory_order_release);return Status::Ok;
     }
-    [[nodiscard]] bool data_ready() const noexcept{return drdy_pending_;}
+    [[nodiscard]] bool data_ready() const noexcept{return drdy_pending_.load(std::memory_order_acquire);}
     [[nodiscard]] std::uint32_t error_count() const noexcept{return device_.error_count();}
 private:
     static std::int16_t word(std::uint8_t hi,std::uint8_t lo) noexcept{return static_cast<std::int16_t>((static_cast<std::uint16_t>(hi)<<8U)|lo);}
-    static void on_drdy(void* context){static_cast<MPU6050*>(context)->drdy_pending_=true;}
-    I2CDevice device_;platform::Gpio* gpio_;std::uint8_t interrupt_pin_;bool initialized_{false};volatile bool drdy_pending_{false};
+    static void on_drdy(void* context){static_cast<MPU6050*>(context)->drdy_pending_.store(true,std::memory_order_release);}
+    I2CDevice device_;platform::Gpio* gpio_;std::uint8_t interrupt_pin_;bool initialized_{false};std::atomic<bool> drdy_pending_{false};
 };
 } // namespace shahbaz::drivers::mpu6050

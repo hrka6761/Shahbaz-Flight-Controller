@@ -1,4 +1,7 @@
 idf_component_register(
     SRCS "app_main.cpp"
     INCLUDE_DIRS "."
-    REQUIRES board_config)
+    REQUIRES esp32s3_n16r8 esp32s3 esp_hw_support esp_psram heap)
+
+target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_17)
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror -Wshadow -fno-exceptions -fno-rtti)
