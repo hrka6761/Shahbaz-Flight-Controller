@@ -1,8 +1,12 @@
-# ESP32-S3 N16R8 board
+# ESP32-S3 N16R8 board configuration
 
 ## Responsibility
 
 This component owns compile-time hardware assignments for the ESP32-S3-WROOM-1 N16R8 target. It exposes constants only; driver behavior belongs in `src/drivers/` and platform-specific implementation belongs in `platform/esp32s3/`.
+
+## Board variant reported by the user
+
+The [development board listing](https://thecaferobot.com/store/esp32-s3-wroom-1-development-board) identifies its module as ESP32-S3-WROOM-1-N8R2. The [Espressif module datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-s3-wroom-1_wroom-1u_datasheet_en.pdf) specifies 8 MB Quad SPI flash and 2 MB Quad SPI PSRAM for N8R2. The marking on the user's physical module has not yet been checked. This directory still configures N16R8 (16 MB flash and 8 MB Octal SPI PSRAM). Do not flash an image built with this configuration to the reported N8R2 board; update the target settings and rebuild after confirming the module marking. The GPIO assignments below are project wiring choices, not pin connections verified from the product listing.
 
 ## Mapping
 
