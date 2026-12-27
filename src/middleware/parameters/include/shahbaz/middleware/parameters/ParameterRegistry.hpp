@@ -29,7 +29,7 @@ private:
     template <std::size_t> friend class ParameterRegistry;
     using Access = ParamStatus (*)(void*, std::size_t, T&) noexcept;
     using Mutate = ParamStatus (*)(void*, std::size_t, T) noexcept;
-    ParamHandle(void* context, std::size_t index, Access get, Mutate set) noexcept : context_(context), index_(index), get_(get), set_(set) {}
+ParamHandle(void* context, std::size_t index, Access getter, Mutate setter) noexcept : context_(context), index_(index), get_(getter), set_(setter) {}
     void* context_{nullptr};
     std::size_t index_{0U};
     Access get_{nullptr};
