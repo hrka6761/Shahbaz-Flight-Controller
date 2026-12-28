@@ -4,7 +4,7 @@ This directory contains initial ESP-IDF 5.4.4 implementations of selected contra
 
 | Contract | ESP-IDF implementation target | Board decision |
 |---|---|---|
-| HRT | `esp_timer_get_time()` under `ESP_PLATFORM` | implemented in `platform/include/shahbaz/platform/hrt.hpp`; microseconds |
+| HRT | `esp_timer_get_time()` | implemented in `platform/esp32s3/EspHrt.cpp`; public header remains SDK-independent; microseconds |
 | RTOS | FreeRTOS pinned task, semaphore and task notifications | Core affinity must be measured after inventorying IDF tasks |
 | I2C | `EspI2cBus` using `i2c_new_master_bus` and preallocated device handles | SDA 8, SCL 9, 100 kHz; physical pull-ups and address straps unverified |
 | GPIO/ISR | `EspGpio` using GPIO driver and per-pin ISR service | restricted to 10/11/12/13; ISR callback must remain nonblocking |
