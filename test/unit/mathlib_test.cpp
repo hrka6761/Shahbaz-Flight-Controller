@@ -157,6 +157,16 @@ TEST(AlphaFilter, StepResponseAndInvalidInputsAreSafe)
     EXPECT_TRUE(std::isfinite(filter.update(2.0F, std::numeric_limits<float>::max(), 0.1F)));
 }
 
+TEST(AlphaFilter, LargeFiniteDtAndTauDoNotOverflowAlphaCalculation)
+{
+    shahbaz::math::AlphaFilter<float> filter;
+    const float largest = std::numeric_limits<float>::max();
+
+    EXPECT_FLOAT_EQ(filter.update(0.0F, 0.01F), 0.0F);
+    const float response = filter.update(1.0F, largest, largest);
+    EXPECT_NEAR(response, 0.5F, 1.0e-6F);
+}
+
 TEST(BiquadFilter, NotchAttenuatesItsCenterFrequency)
 {
     constexpr float sample_rate_hz = 1000.0F;
