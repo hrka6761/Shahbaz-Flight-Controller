@@ -1,6 +1,6 @@
 /**
  * @file Integrator.hpp
- * @brief Trapezoidal vector integration and a two-sample coning correction.
+ * @brief Trapezoidal vector integration and accumulated coning compensation.
  */
 
 #pragma once
