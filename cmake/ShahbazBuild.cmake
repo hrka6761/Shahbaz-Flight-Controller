@@ -36,7 +36,7 @@ function(shahbaz_add_unit_test target)
         target_compile_options(${target} PRIVATE
             -Wall -Wextra -Werror -Wshadow -fno-exceptions -fno-rtti)
     endif()
-    target_link_libraries(${target} PRIVATE GTest::gtest_main ${TEST_LIBRARIES})
+    target_link_libraries(${target} PRIVATE GTest::gtest_main shahbaz_host_platform ${TEST_LIBRARIES})
 
     if(SHAHBAZ_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
