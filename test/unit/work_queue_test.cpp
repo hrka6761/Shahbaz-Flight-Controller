@@ -220,7 +220,7 @@ TEST(WorkQueue, ClearDuringInFlightRunPreventsPeriodicReschedule)
     EXPECT_EQ(item.ScheduleOnInterval(100U), WorkQueueStatus::Ok);
     std::thread consumer([&queue] { EXPECT_TRUE(queue.run_one(100U)); });
 
-    ASSERT_TRUE(item.wait_until_entered(std::chrono::milliseconds(500)));
+    EXPECT_TRUE(item.wait_until_entered(std::chrono::milliseconds(500)));
     EXPECT_EQ(item.ScheduleClear(), WorkQueueStatus::Ok);
     item.release();
     consumer.join();
@@ -244,7 +244,7 @@ TEST(WorkQueue, RejectsConcurrentConsumerAndSerializesCallbacks)
     EXPECT_EQ(second.ScheduleNow(), WorkQueueStatus::Ok);
 
     std::thread consumer([&queue] { EXPECT_TRUE(queue.run_one(0U)); });
-    ASSERT_TRUE(first.wait_until_entered(std::chrono::milliseconds(500)));
+    EXPECT_TRUE(first.wait_until_entered(std::chrono::milliseconds(500)));
 
     EXPECT_FALSE(queue.run_one(0U));
     first.release();
