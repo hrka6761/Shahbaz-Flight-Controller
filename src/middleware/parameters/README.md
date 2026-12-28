@@ -24,7 +24,7 @@ Persistence uses __param_version and commits one consistent snapshot through pla
 
 load_all() stages all values in fixed local storage. A matching version is required; a missing or mismatched version applies defaults and returns VersionMismatch. Missing, wrong-type, non-finite, and out-of-range individual values keep their defaults. If a storage I/O error occurs while reading any entry, no staged values are applied and the live registry remains unchanged. Loaded changes publish one ParameterUpdate after the complete snapshot is applied.
 
-Signed int32 values are persisted through their 32-bit representation. Float values are accepted only when finite and inside their configured bounds.
+Signed int32 values are persisted through their 32-bit representation. Float values use typed 32-bit NVS blobs, so NVS can distinguish them from integer values. Persisted floats are accepted only when finite and inside their configured bounds.
 
 ## Module parameter refresh
 
