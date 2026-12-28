@@ -192,6 +192,9 @@ TEST(WorkQueue, IntervalRepeatsAndClearCancelsPendingWork)
     EXPECT_TRUE(queue.run_one(2500U));
     EXPECT_EQ(item.runs, 1U);
     EXPECT_EQ(queue.size(), 1U);
+    shahbaz::platform::hrt_abstime next_deadline = 0U;
+    EXPECT_TRUE(queue.next_due(next_deadline));
+    EXPECT_EQ(next_deadline, 5000U);
     EXPECT_EQ(item.ScheduleClear(), WorkQueueStatus::Ok);
     EXPECT_FALSE(queue.run_one(5000U));
 }
