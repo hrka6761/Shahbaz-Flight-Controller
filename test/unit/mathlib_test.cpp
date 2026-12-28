@@ -248,3 +248,20 @@ TEST(IntegratorConing, ResetClearsAccumulatedConingHistory)
     EXPECT_NEAR(after_reset.y, 0.1F, 1.0e-6F);
     EXPECT_NEAR(after_reset.z, 0.0F, 1.0e-7F);
 }
+
+TEST(IntegratorConing, InvalidSamplesDoNotChangeAccumulatedHistory)
+{
+    shahbaz::math::IntegratorConing integrator;
+    (void)integrator.put(Vector3f{1.0F, 0.0F, 0.0F}, 0.1F);
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const Vector3f invalid_rate = integrator.put(Vector3f{nan, 0.0F, 0.0F}, 0.1F);
+    const Vector3f invalid_dt = integrator.put(Vector3f{0.0F, 1.0F, 0.0F}, 0.0F);
+    const Vector3f next = integrator.put(Vector3f{0.0F, 1.0F, 0.0F}, 0.1F);
+
+    EXPECT_FLOAT_EQ(invalid_rate.norm(), 0.0F);
+    EXPECT_FLOAT_EQ(invalid_dt.norm(), 0.0F);
+    EXPECT_NEAR(next.x, 0.05F, 1.0e-6F);
+    EXPECT_NEAR(next.y, 0.05F, 1.0e-6F);
+    EXPECT_NEAR(next.z, 7.0F / 2400.0F, 1.0e-6F);
+}
