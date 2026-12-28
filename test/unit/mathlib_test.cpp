@@ -220,3 +220,17 @@ TEST(IntegratorConing, AppliesCrossSampleConingCorrection)
     const Vector3f corrected = integrator.put(Vector3f{0.0F, 1.0F, 0.0F}, 0.1F);
     EXPECT_GT(corrected.z, 0.0F);
 }
+
+TEST(IntegratorConing, AccumulatesConingCorrectionAcrossMultipleSamples)
+{
+    shahbaz::math::IntegratorConing integrator;
+    const Vector3f first = integrator.put(Vector3f{1.0F, 0.0F, 0.0F}, 0.1F);
+    const Vector3f second = integrator.put(Vector3f{0.0F, 1.0F, 0.0F}, 0.1F);
+    const Vector3f third = integrator.put(Vector3f{0.0F, 0.0F, 1.0F}, 0.1F);
+
+    EXPECT_NEAR(first.x, 0.1F, 1.0e-6F);
+    EXPECT_NEAR(second.z, 7.0F / 2400.0F, 1.0e-6F);
+    EXPECT_NEAR(third.x, 7.0F / 4800.0F, 1.0e-6F);
+    EXPECT_NEAR(third.y, -19.0F / 4800.0F, 1.0e-6F);
+    EXPECT_NEAR(third.z, 259.0F / 4800.0F, 1.0e-6F);
+}
