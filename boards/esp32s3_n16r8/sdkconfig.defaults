@@ -1,0 +1,18 @@
+# Expected ESP32-S3-WROOM-1-N8R2 profile from the referenced board listing.
+# The physical module marking has NOT been verified. Do not flash until it is confirmed.
+#
+# N8R2 provides 8 MB Quad-SPI flash and 2 MB Quad-SPI PSRAM.
+# ESP-IDF detects the installed PSRAM capacity; no CONFIG_SPIRAM_SIZE option is used.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_TYPE_AUTO=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_BOOT_INIT=y
+# Keep PSRAM out of the general malloc() pool; explicit heap_caps allocation only.
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+
+# CPU frequency and FreeRTOS tick rate intentionally remain at ESP-IDF defaults
+# until task rates, CPU load, and timing margins have been measured.
