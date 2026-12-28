@@ -83,7 +83,7 @@ struct Quatf final {
         return result;
     }
 
-    /** @brief Converts to roll, pitch, yaw radians; pitch is clamped at gimbal lock. */
+    /** @brief Converts to roll, pitch, yaw radians with stable pitch extraction near gimbal lock. */
     [[nodiscard]] Vector3f to_euler() const noexcept
     {
         Quatf unit = *this;
@@ -93,11 +93,13 @@ struct Quatf final {
         const float roll = std::atan2(
             2.0F * (unit.w * unit.x + unit.y * unit.z),
             1.0F - 2.0F * (unit.x * unit.x + unit.y * unit.y));
-        const float pitch_argument = constrain(
-            2.0F * (unit.w * unit.y - unit.z * unit.x), -1.0F, 1.0F);
-        const float pitch = std::fabs(pitch_argument) >= 1.0F - 1.0e-6F
-                                ? std::copysign(0.5F * kPi, pitch_argument)
-                                : std::asin(pitch_argument);
+        // Derive cos(pitch) from the first DCM column rather than sqrt(1-sin²).
+        // The latter loses precision close to ±90° because of cancellation.
+        const float sin_pitch = 2.0F * (unit.w * unit.y - unit.z * unit.x);
+        const float cos_pitch_x = 1.0F - 2.0F * (unit.y * unit.y + unit.z * unit.z);
+        const float cos_pitch_y = 2.0F * (unit.x * unit.y + unit.z * unit.w);
+        const float cos_pitch = std::hypot(cos_pitch_x, cos_pitch_y);
+        const float pitch = std::atan2(sin_pitch, cos_pitch);
         const float yaw = std::atan2(
             2.0F * (unit.w * unit.z + unit.x * unit.y),
             1.0F - 2.0F * (unit.y * unit.y + unit.z * unit.z));
