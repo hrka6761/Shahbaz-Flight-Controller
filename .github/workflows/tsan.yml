@@ -1,4 +1,4 @@
-name: uORB ThreadSanitizer
+name: Middleware ThreadSanitizer
 
 on:
   push:
@@ -36,4 +36,4 @@ jobs:
         run: cmake --build build/host-tsan --parallel 2
 
       - name: Run uORB tests
-        run: ctest --test-dir build/host-tsan -R "Uorb" --output-on-failure --timeout 120
+        run: ctest --test-dir build/host-tsan -R "Uorb|WorkQueue|WorkQueueManager|WorkQueueRunner|ModuleBase" --output-on-failure --timeout 120
