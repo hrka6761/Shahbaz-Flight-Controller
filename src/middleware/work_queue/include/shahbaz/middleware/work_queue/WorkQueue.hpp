@@ -83,7 +83,7 @@ public:
     [[nodiscard]] WorkQueueStatus attach_wakeup(platform::TaskNotify& wakeup) noexcept
     {
         platform::LockGuard guard(mutex_);
-        if (wakeup_ != nullptr && wakeup_ != &wakeup) {
+        if (wakeup_ != nullptr) {
             return WorkQueueStatus::InvalidArgument;
         }
         wakeup_ = &wakeup;
