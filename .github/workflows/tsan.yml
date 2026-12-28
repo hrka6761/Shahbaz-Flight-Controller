@@ -1,4 +1,4 @@
-name: Middleware ThreadSanitizer
+name: Middleware Sanitizers
 
 on:
   push:
@@ -11,7 +11,34 @@ permissions:
   contents: read
 
 jobs:
-  uorb-tsan:
+  host-asan-ubsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+
+      - name: Configure ASan and UBSan
+        run: |
+          cmake -S . -B build/host-asan -G Ninja \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DSHAHBAZ_BUILD_HOST=ON \
+            -DSHAHBAZ_ENABLE_SANITIZERS=ON \
+            -DSHAHBAZ_ENABLE_THREAD_SANITIZER=OFF
+
+      - name: Build
+        run: cmake --build build/host-asan --parallel 2
+
+      - name: Run full Host CTest
+        run: ctest --test-dir build/host-asan --output-on-failure --timeout 120
+
+  middleware-tsan:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -35,5 +62,5 @@ jobs:
       - name: Build
         run: cmake --build build/host-tsan --parallel 2
 
-      - name: Run uORB tests
+      - name: Run middleware concurrency tests
         run: ctest --test-dir build/host-tsan -R "Uorb|WorkQueue|WorkQueueManager|WorkQueueRunner|ModuleBase" --output-on-failure --timeout 120
