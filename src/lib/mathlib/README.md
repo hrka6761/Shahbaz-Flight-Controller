@@ -10,7 +10,7 @@
 - `Quatf` is scalar-first `(w,x,y,z)` and uses active ZYX roll-pitch-yaw rotations. Euler inputs/outputs are radians. Pitch extraction uses `atan2(sin(pitch), hypot(m00, m10))` so it remains accurate near, and finite at, the ±90° gimbal-lock boundary.
 - `AlphaFilter` uses `alpha = dt / (tau + dt)` and `y += alpha * (x-y)`. `dt` and `tau` are seconds.
 - `BiquadFilter` / `NotchFilter` use normalized RBJ notch coefficients configured from sample rate, center frequency and Q, all in Hz except dimensionless Q.
-- `Integrator::put(rate, dt)` returns the trapezoidal increment. The first valid sample uses a rectangular increment because no previous sample exists. `IntegratorConing` adds `(previous_delta_theta × current_delta_theta)/12` to each later angular increment.
+- `Integrator::put(rate, dt)` returns the trapezoidal increment. The first valid sample uses a rectangular increment because no previous sample exists. `IntegratorConing::put(rate, dt)` returns the current increment plus the accumulated coning correction `0.5 * (sum_of_previous_raw_deltas + previous_raw_delta/6) × current_raw_delta`. This is the per-sample form of the accumulated coning term used by PX4. Its history belongs to one integration batch; call `reset()` at each batch boundary.
 - `SlewRate<float>` limits units per second; `SlewRateYaw` uses the shortest wrapped radian difference.
 
 ## Invalid inputs and numerical limits
