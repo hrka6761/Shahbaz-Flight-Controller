@@ -178,7 +178,7 @@ TEST(UorbMemory, OperationsDoNotAllocateAfterInitialization)
         const std::uint64_t publication_generation = topic.publish(message);
         ParameterUpdate copy{};
         const bool copied = subscription.update(copy);
-        const auto* const found = registry.find<ParameterUpdate, 1U>(TopicId::ParameterUpdate);
+        const auto* const found = registry.find<ParameterUpdate>(TopicId::ParameterUpdate);
 
         if (publication_generation != static_cast<std::uint64_t>(sequence) + 1U ||
             !copied || copy.generation != sequence || found != &topic) {
