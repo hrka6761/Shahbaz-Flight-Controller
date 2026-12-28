@@ -169,7 +169,7 @@ TEST(WorkQueue, DelayedItemRunsAtItsDeadline)
     shahbaz::test::FakeClock clock;
     WorkQueue queue{mutex};
     Probe item{queue, clock};
-    platform::hrt_abstime deadline = 0U;
+    shahbaz::platform::hrt_abstime deadline = 0U;
 
     EXPECT_EQ(item.ScheduleDelayed(2500U), WorkQueueStatus::Ok);
     EXPECT_TRUE(queue.next_due(deadline));
@@ -287,7 +287,7 @@ TEST(WorkQueue, RejectsZeroIntervalAndDeadlineOverflow)
     Probe item{queue, clock};
 
     EXPECT_EQ(item.ScheduleOnInterval(0U), WorkQueueStatus::InvalidArgument);
-    clock.advance_us(std::numeric_limits<platform::hrt_abstime>::max());
+    clock.advance_us(std::numeric_limits<shahbaz::platform::hrt_abstime>::max());
     EXPECT_EQ(item.ScheduleDelayed(1U), WorkQueueStatus::InvalidArgument);
     EXPECT_EQ(item.ScheduleOnInterval(1U), WorkQueueStatus::InvalidArgument);
 }
@@ -321,7 +321,7 @@ TEST(WorkQueueRunner, WakesForScheduledWorkAndStopsItsDedicatedTask)
         queue, wakeup, stopped, &monotonic_now, nullptr};
     shahbaz::test::HostRtos rtos;
     const shahbaz::platform::TaskConfig config{"wq-test", 4096U, 1U, -1};
-    shahbaz::platform::TaskHandle handle = nullptr;
+    shahbaz::shahbaz::platform::TaskHandle handle = nullptr;
     std::atomic<std::uint32_t> runs{0U};
     std::mutex wait_mutex;
     std::condition_variable wait_condition;
