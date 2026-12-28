@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <mutex>
+#include <thread>
 
 #if defined(_WIN32)
 #include <malloc.h>
@@ -65,6 +67,36 @@ void deallocate_aligned(void* const memory) noexcept
 #else
     std::free(memory);
 #endif
+}
+
+class CountingMutex final : public shahbaz::platform::Mutex {
+public:
+    void lock() noexcept override
+    {
+        lock_attempts.fetch_add(1U, std::memory_order_release);
+        mutex.lock();
+    }
+
+    void unlock() noexcept override { mutex.unlock(); }
+
+    std::atomic<std::uint32_t> lock_attempts{0U};
+
+private:
+    std::mutex mutex;
+};
+
+struct CallbackGate final {
+    std::atomic<bool> entered{false};
+    std::atomic<bool> release{false};
+};
+
+void blocking_callback(void* const context) noexcept
+{
+    auto* const gate = static_cast<CallbackGate*>(context);
+    gate->entered.store(true, std::memory_order_release);
+    while (!gate->release.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
 }
 
 } // namespace
@@ -204,6 +236,51 @@ TEST(UorbCallback, RejectsInvalidDuplicateFullAndStaleHandles)
     EXPECT_EQ(second_calls, 1U);
     EXPECT_EQ(topic.unsubscribe(second_handle), TopicStatus::Ok);
     EXPECT_EQ(topic.unsubscribe(CallbackHandle{}), TopicStatus::InvalidArgument);
+}
+
+TEST(UorbCallback, UnsubscribeWaitsForInFlightDispatch)
+{
+    using namespace shahbaz::middleware::uorb;
+    using shahbaz::msg::ParameterUpdate;
+    using shahbaz::msg::TopicId;
+
+    shahbaz::test::HostMutex data_mutex;
+    CountingMutex callback_mutex;
+    Topic<ParameterUpdate> topic{TopicId::ParameterUpdate, data_mutex, callback_mutex};
+    CallbackGate gate;
+    CallbackHandle handle{};
+
+    ASSERT_EQ(topic.subscribe(&blocking_callback, &gate, handle), TopicStatus::Ok);
+    ASSERT_EQ(callback_mutex.lock_attempts.load(std::memory_order_acquire), 1U);
+
+    ParameterUpdate message{};
+    std::thread publisher([&topic, &message] { (void)topic.publish(message); });
+    while (!gate.entered.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+
+    TopicStatus unsubscribe_status = TopicStatus::InvalidArgument;
+    std::atomic<bool> unsubscribe_finished{false};
+    std::thread unsubscriber([&] {
+        unsubscribe_status = topic.unsubscribe(handle);
+        unsubscribe_finished.store(true, std::memory_order_release);
+    });
+
+    // subscribe() took lock once, publish() is holding it, and this third
+    // attempt is the unsubscriber blocked behind the in-flight callback.
+    while (callback_mutex.lock_attempts.load(std::memory_order_acquire) < 3U) {
+        std::this_thread::yield();
+    }
+    const bool unsubscribe_returned_while_callback_was_active =
+        unsubscribe_finished.load(std::memory_order_acquire);
+
+    gate.release.store(true, std::memory_order_release);
+    publisher.join();
+    unsubscriber.join();
+
+    EXPECT_FALSE(unsubscribe_returned_while_callback_was_active);
+    EXPECT_EQ(unsubscribe_status, TopicStatus::Ok);
+    EXPECT_TRUE(unsubscribe_finished.load(std::memory_order_acquire));
 }
 
 TEST(UorbRegistry, RejectsDuplicateIdsAndReportsCapacityExhaustion)
