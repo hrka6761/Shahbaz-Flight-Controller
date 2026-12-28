@@ -1,6 +1,6 @@
 /**
  * @file board_config.hpp
- * @brief Compile-time pin, sensor and airframe mapping for Shahbaz ESP32-S3 N16R8.
+ * @brief Compile-time pin, sensor and airframe mapping for the Shahbaz ESP32-S3 target.
  */
 
 #pragma once
