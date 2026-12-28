@@ -41,16 +41,16 @@ public:
     }
 
     /** @brief Finds a topic only when both TopicId and compile-time message type match. */
-    template <typename Message>
-    [[nodiscard]] Topic<Message>* find(const msg::TopicId topic_id) const noexcept
+    template <typename Message, std::size_t MaxCallbacks = 8U>
+    [[nodiscard]] Topic<Message, MaxCallbacks>* find(const msg::TopicId topic_id) const noexcept
     {
         platform::LockGuard guard(mutex_);
         for (TopicBase* const registered : topics_) {
             if (registered != nullptr && registered->id_value() == static_cast<std::uint16_t>(topic_id)) {
-                if (registered->type_tag() != topic_type_tag<Message>()) {
+                if (registered->type_tag() != topic_type_tag<Topic<Message, MaxCallbacks>>()) {
                     return nullptr;
                 }
-                return static_cast<Topic<Message>*>(registered);
+                return static_cast<Topic<Message, MaxCallbacks>*>(registered);
             }
         }
         return nullptr;
