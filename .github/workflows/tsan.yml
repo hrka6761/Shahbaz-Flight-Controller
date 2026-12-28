@@ -1,0 +1,39 @@
+name: uORB ThreadSanitizer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uorb-tsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+
+      - name: Configure TSan
+        run: |
+          cmake -S . -B build/host-tsan -G Ninja \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DSHAHBAZ_BUILD_HOST=ON \
+            -DSHAHBAZ_ENABLE_SANITIZERS=OFF \
+            -DSHAHBAZ_ENABLE_THREAD_SANITIZER=ON
+
+      - name: Build
+        run: cmake --build build/host-tsan --parallel 2
+
+      - name: Run uORB tests
+        run: ctest --test-dir build/host-tsan -R "Uorb" --output-on-failure --timeout 120
