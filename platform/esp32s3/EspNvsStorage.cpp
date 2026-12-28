@@ -1,5 +1,7 @@
 #include "EspNvsStorage.hpp"
 
+#include <cstring>
+
 #include "nvs_flash.h"
 
 namespace shahbaz::esp32s3 {
@@ -37,6 +39,14 @@ platform::StorageStatus EspNvsStorage::read_float(const char* key, float& value)
 
     std::size_t stored_size = 0U;
     esp_err_t error = nvs_get_blob(handle_, key, nullptr, &stored_size);
+    if (error == ESP_ERR_NVS_TYPE_MISMATCH) {
+        // Previous firmware stored float bit patterns through nvs_set_u32().
+        std::uint32_t legacy_bits = 0U;
+        error = nvs_get_u32(handle_, key, &legacy_bits);
+        if (error != ESP_OK) return status(error);
+        std::memcpy(&value, &legacy_bits, sizeof(value));
+        return platform::StorageStatus::Ok;
+    }
     if (error != ESP_OK) return status(error);
     if (stored_size != sizeof(float)) return platform::StorageStatus::InvalidArgument;
 
