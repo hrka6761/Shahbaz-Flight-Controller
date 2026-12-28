@@ -63,4 +63,4 @@ jobs:
         run: cmake --build build/host-tsan --parallel 2
 
       - name: Run middleware concurrency tests
-        run: ctest --test-dir build/host-tsan -R "Uorb|WorkQueue|WorkQueueManager|WorkQueueRunner|ModuleBase" --output-on-failure --timeout 120
+        run: ctest --test-dir build/host-tsan -R "Uorb|WorkQueue|WorkQueueManager|WorkQueueRunner|ModuleBase|Parameters" --output-on-failure --timeout 120
