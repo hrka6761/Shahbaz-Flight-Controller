@@ -2,6 +2,11 @@ shahbaz_configure_googletest()
 
 find_package(Threads REQUIRED)
 
+shahbaz_add_library(shahbaz_host_platform STATIC
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/host/Hrt.cpp")
+target_include_directories(shahbaz_host_platform PUBLIC
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include")
+
 shahbaz_add_unit_test(shahbaz_smoke_test
     SOURCES smoke_test.cpp)
 
@@ -11,7 +16,7 @@ target_include_directories(shahbaz_board_config_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../boards/esp32s3_n16r8/include")
 
 shahbaz_add_unit_test(shahbaz_platform_contracts_test
-    SOURCES platform_contracts_test.cpp ../../platform/host/Hrt.cpp
+    SOURCES platform_contracts_test.cpp
     LIBRARIES Threads::Threads)
 target_include_directories(shahbaz_platform_contracts_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
