@@ -100,6 +100,92 @@ private:
     bool available_;
 };
 
+/** @brief Counting task notification with bounded, deterministic Host waits. */
+class HostTaskNotify final : public platform::TaskNotify {
+public:
+    platform::RtosStatus notify() noexcept override
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (pending_ == std::numeric_limits<std::uint32_t>::max())
+                return platform::RtosStatus::ResourceError;
+            ++pending_;
+        }
+        condition_.notify_one();
+        return platform::RtosStatus::Ok;
+    }
+    platform::RtosStatus wait(
+        const std::uint32_t timeout_us, std::uint32_t& value) noexcept override
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!condition_.wait_for(lock, std::chrono::microseconds(timeout_us),
+                                 [this] { return pending_ != 0U; }))
+            return platform::RtosStatus::Timeout;
+        value = pending_;
+        pending_ = 0U;
+        return platform::RtosStatus::Ok;
+    }
+private:
+    std::mutex mutex_;
+    std::condition_variable condition_;
+    std::uint32_t pending_{0U};
+};
+
+/** @brief Deterministic task factory; tests explicitly execute recorded entries with run(). */
+class HostRtos final : public platform::Rtos {
+public:
+    static constexpr std::size_t kMaxTasks = 8U;
+    platform::RtosStatus create_task(
+        const platform::TaskEntry entry, void* const context,
+        const platform::TaskConfig& config, platform::TaskHandle& handle) noexcept override
+    {
+        handle = nullptr;
+        if (entry == nullptr || config.name == nullptr || config.name[0] == '\0' ||
+            config.stack_size_bytes == 0U || config.core_id < -1)
+            return platform::RtosStatus::InvalidArgument;
+        for (TaskSlot& slot : tasks_) {
+            if (!slot.used) {
+                slot.used = true;
+                slot.entry = entry;
+                slot.context = context;
+                slot.config = config;
+                handle = &slot;
+                return platform::RtosStatus::Ok;
+            }
+        }
+        return platform::RtosStatus::ResourceError;
+    }
+    platform::RtosStatus run(const platform::TaskHandle handle) noexcept
+    {
+        if (handle == nullptr) return platform::RtosStatus::InvalidArgument;
+        for (TaskSlot& slot : tasks_) {
+            if (handle == &slot) {
+                if (!slot.used || slot.entry == nullptr)
+                    return platform::RtosStatus::InvalidArgument;
+                slot.entry(slot.context);
+                return platform::RtosStatus::Ok;
+            }
+        }
+        return platform::RtosStatus::InvalidArgument;
+    }
+    [[nodiscard]] const platform::TaskConfig* task_config(
+        const platform::TaskHandle handle) const noexcept
+    {
+        if (handle == nullptr) return nullptr;
+        for (const TaskSlot& slot : tasks_)
+            if (handle == &slot && slot.used) return &slot.config;
+        return nullptr;
+    }
+private:
+    struct TaskSlot final {
+        bool used{false};
+        platform::TaskEntry entry{nullptr};
+        void* context{nullptr};
+        platform::TaskConfig config{nullptr, 0U, 0U, -1};
+    };
+    std::array<TaskSlot, kMaxTasks> tasks_{};
+};
+
 /** @brief I2C fake supporting one-shot status injection and a fixed receive buffer. */
 class FakeI2CBus final : public platform::I2cBus {
 public:
@@ -213,6 +299,25 @@ public:
         return configure(pin, platform::GpioDirection::Input);
     }
 
+    /** @brief Drives a configured input and dispatches a matching registered edge. */
+    platform::GpioStatus set_input_level(const std::uint8_t pin, const bool high) noexcept
+    {
+        if (pin >= kPinCount) return platform::GpioStatus::InvalidPin;
+        if (!is_configured(pin) || direction_[pin] != platform::GpioDirection::Input)
+            return platform::GpioStatus::InvalidState;
+        const bool previous = levels_[pin];
+        levels_[pin] = high;
+        const bool rising = !previous && high;
+        const bool falling = previous && !high;
+        const bool matching_edge =
+            isr_edge_[pin] == platform::GpioEdge::Any ||
+            (isr_edge_[pin] == platform::GpioEdge::Rising && rising) ||
+            (isr_edge_[pin] == platform::GpioEdge::Falling && falling);
+        if (isr_[pin] != nullptr && previous != high && matching_edge)
+            isr_[pin](isr_context_[pin]);
+        return platform::GpioStatus::Ok;
+    }
+
     platform::GpioStatus write(const std::uint8_t pin, const bool high) noexcept override
     {
         if (!is_configured(pin)) {
@@ -243,7 +348,8 @@ public:
         if (pin >= kPinCount) {
             return platform::GpioStatus::InvalidPin;
         }
-        if (callback == nullptr) {
+        if (callback == nullptr || !is_configured(pin) ||
+            direction_[pin] != platform::GpioDirection::Input || isr_[pin] != nullptr) {
             return platform::GpioStatus::InvalidState;
         }
         isr_[pin] = callback;
@@ -394,6 +500,8 @@ struct FakePlatform final {
     FakeClock clock;
     HostMutex mutex;
     HostBinarySemaphore semaphore;
+    HostTaskNotify task_notify;
+    HostRtos rtos;
     FakeI2CBus i2c;
     FakeGpio gpio;
     FakeNvs storage;
