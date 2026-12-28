@@ -43,6 +43,12 @@ void count_allocation() noexcept
     return memory;
 }
 
+[[nodiscard]] void* allocate_nothrow(const std::size_t size) noexcept
+{
+    count_allocation();
+    return std::malloc(size == 0U ? 1U : size);
+}
+
 [[nodiscard]] void* allocate_aligned(const std::size_t size, const std::size_t alignment)
 {
     count_allocation();
@@ -56,6 +62,21 @@ void count_allocation() noexcept
     void* memory = nullptr;
     if (posix_memalign(&memory, alignment, size == 0U ? 1U : size) != 0) {
         std::abort();
+    }
+    return memory;
+#endif
+}
+
+[[nodiscard]] void* allocate_aligned_nothrow(
+    const std::size_t size, const std::size_t alignment) noexcept
+{
+    count_allocation();
+#if defined(_WIN32)
+    return _aligned_malloc(size == 0U ? 1U : size, alignment);
+#else
+    void* memory = nullptr;
+    if (posix_memalign(&memory, alignment, size == 0U ? 1U : size) != 0) {
+        return nullptr;
     }
     return memory;
 #endif
@@ -107,10 +128,20 @@ void blocking_callback(void* const context) noexcept
 // fixed storage after its topics, registry, subscriptions and callbacks exist.
 void* operator new(const std::size_t size) { return allocate(size); }
 void* operator new[](const std::size_t size) { return allocate(size); }
+void* operator new(const std::size_t size, const std::nothrow_t&) noexcept
+{
+    return allocate_nothrow(size);
+}
+void* operator new[](const std::size_t size, const std::nothrow_t&) noexcept
+{
+    return allocate_nothrow(size);
+}
 void operator delete(void* const memory) noexcept { std::free(memory); }
 void operator delete[](void* const memory) noexcept { std::free(memory); }
 void operator delete(void* const memory, const std::size_t) noexcept { std::free(memory); }
 void operator delete[](void* const memory, const std::size_t) noexcept { std::free(memory); }
+void operator delete(void* const memory, const std::nothrow_t&) noexcept { std::free(memory); }
+void operator delete[](void* const memory, const std::nothrow_t&) noexcept { std::free(memory); }
 
 void* operator new(const std::size_t size, const std::align_val_t alignment)
 {
@@ -120,8 +151,28 @@ void* operator new[](const std::size_t size, const std::align_val_t alignment)
 {
     return allocate_aligned(size, static_cast<std::size_t>(alignment));
 }
+void* operator new(
+    const std::size_t size, const std::align_val_t alignment, const std::nothrow_t&) noexcept
+{
+    return allocate_aligned_nothrow(size, static_cast<std::size_t>(alignment));
+}
+void* operator new[](
+    const std::size_t size, const std::align_val_t alignment, const std::nothrow_t&) noexcept
+{
+    return allocate_aligned_nothrow(size, static_cast<std::size_t>(alignment));
+}
 void operator delete(void* const memory, const std::align_val_t) noexcept { deallocate_aligned(memory); }
 void operator delete[](void* const memory, const std::align_val_t) noexcept { deallocate_aligned(memory); }
+void operator delete(
+    void* const memory, const std::align_val_t, const std::nothrow_t&) noexcept
+{
+    deallocate_aligned(memory);
+}
+void operator delete[](
+    void* const memory, const std::align_val_t, const std::nothrow_t&) noexcept
+{
+    deallocate_aligned(memory);
+}
 void operator delete(void* const memory, const std::size_t, const std::align_val_t) noexcept
 {
     deallocate_aligned(memory);
