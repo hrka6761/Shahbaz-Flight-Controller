@@ -21,6 +21,10 @@ else()
         message(FATAL_ERROR "ThreadSanitizer must be enabled separately: set SHAHBAZ_ENABLE_SANITIZERS=OFF.")
     endif()
 
+    if(SHAHBAZ_ENABLE_THREAD_SANITIZER AND WIN32)
+        message(FATAL_ERROR "ThreadSanitizer is not supported by the documented Clang host targets on Windows; use Linux or WSL.")
+    endif()
+
     if(NOT SHAHBAZ_BUILD_HOST)
         message(FATAL_ERROR "Host build is disabled and ESP-IDF was not selected (set IDF_PATH).")
     endif()
