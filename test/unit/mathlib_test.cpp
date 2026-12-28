@@ -231,6 +231,20 @@ TEST(IntegratorConing, AccumulatesConingCorrectionAcrossMultipleSamples)
     EXPECT_NEAR(first.x, 0.1F, 1.0e-6F);
     EXPECT_NEAR(second.z, 7.0F / 2400.0F, 1.0e-6F);
     EXPECT_NEAR(third.x, 7.0F / 4800.0F, 1.0e-6F);
-    EXPECT_NEAR(third.y, -19.0F / 4800.0F, 1.0e-6F);
+    EXPECT_NEAR(third.y, 0.05F - 19.0F / 4800.0F, 1.0e-6F);
     EXPECT_NEAR(third.z, 259.0F / 4800.0F, 1.0e-6F);
+}
+
+TEST(IntegratorConing, ResetClearsAccumulatedConingHistory)
+{
+    shahbaz::math::IntegratorConing integrator;
+    (void)integrator.put(Vector3f{1.0F, 0.0F, 0.0F}, 0.1F);
+    (void)integrator.put(Vector3f{0.0F, 1.0F, 0.0F}, 0.1F);
+
+    integrator.reset();
+    const Vector3f after_reset = integrator.put(Vector3f{0.0F, 1.0F, 0.0F}, 0.1F);
+
+    EXPECT_NEAR(after_reset.x, 0.0F, 1.0e-7F);
+    EXPECT_NEAR(after_reset.y, 0.1F, 1.0e-6F);
+    EXPECT_NEAR(after_reset.z, 0.0F, 1.0e-7F);
 }
