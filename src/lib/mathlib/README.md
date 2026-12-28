@@ -7,7 +7,7 @@
 ## Conventions and formulas
 
 - `Vector3f` stores three components in the caller's documented frame. `Matrix` uses row-major indexing.
-- `Quatf` is scalar-first `(w,x,y,z)` and uses active ZYX roll-pitch-yaw rotations. Euler inputs/outputs are radians.
+- `Quatf` is scalar-first `(w,x,y,z)` and uses active ZYX roll-pitch-yaw rotations. Euler inputs/outputs are radians. Pitch extraction uses `atan2(sin(pitch), hypot(m00, m10))` so it remains accurate near, and finite at, the ±90° gimbal-lock boundary.
 - `AlphaFilter` uses `alpha = dt / (tau + dt)` and `y += alpha * (x-y)`. `dt` and `tau` are seconds.
 - `BiquadFilter` / `NotchFilter` use normalized RBJ notch coefficients configured from sample rate, center frequency and Q, all in Hz except dimensionless Q.
 - `Integrator::put(rate, dt)` returns the trapezoidal increment. The first valid sample uses a rectangular increment because no previous sample exists. `IntegratorConing` adds `(previous_delta_theta × current_delta_theta)/12` to each later angular increment.
