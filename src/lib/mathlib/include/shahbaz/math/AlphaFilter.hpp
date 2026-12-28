@@ -47,7 +47,8 @@ public:
             initialized_ = true;
             return state_;
         }
-        const float alpha = dt_s / (tau_s + dt_s);
+        // Divide before adding so finite dt/tau values cannot overflow their sum.
+        const float alpha = 1.0F / (1.0F + (tau_s / dt_s));
         state_ = state_ + (sample - state_) * alpha;
         return state_;
     }
