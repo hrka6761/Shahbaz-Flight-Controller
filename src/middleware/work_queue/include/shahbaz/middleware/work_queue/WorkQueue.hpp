@@ -159,10 +159,13 @@ public:
         }
 
         selected->Run();
-        const platform::hrt_abstime completed_at =
+        platform::hrt_abstime completed_at =
             selected->clock_now_ != nullptr
                 ? selected->clock_now_(selected->clock_context_)
                 : now_us;
+        if (completed_at < now_us) {
+            completed_at = now_us;
+        }
 
         {
             platform::LockGuard guard(mutex_);
