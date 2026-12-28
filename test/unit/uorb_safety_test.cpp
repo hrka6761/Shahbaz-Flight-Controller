@@ -127,6 +127,7 @@ TEST(UorbMemory, OperationsDoNotAllocateAfterInitialization)
     ParameterUpdate received{};
     ASSERT_TRUE(subscription.update(received));
     ASSERT_EQ(registry.find<ParameterUpdate, 1U>(TopicId::ParameterUpdate), &topic);
+    ASSERT_EQ(registry.find<ParameterUpdate>(TopicId::ParameterUpdate), nullptr);
     callback_count = 0U;
 
     constexpr std::uint32_t kIterations = 1024U;
