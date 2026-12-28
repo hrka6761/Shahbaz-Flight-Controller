@@ -80,6 +80,8 @@ using ParamInt = ParamHandle<std::int32_t>;
 template <std::size_t Capacity = 64U>
 class ParameterRegistry final {
     static_assert(Capacity > 0U, "parameter capacity must be positive");
+    static_assert(sizeof(float) == sizeof(std::uint32_t),
+                  "parameter persistence requires 32-bit float");
 
     static constexpr std::size_t kNvsMaxKeyLength = 15U;
     static constexpr char kVersionKey[] = "__param_version";
