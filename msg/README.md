@@ -8,9 +8,9 @@ Messages are trivially copyable POD-like structs with no strings, pointers or dy
 
 ## Topic registry and intended flow
 
-Rates below describe when publication occurs, not a promised frequency. Sensor sample rates and control-loop rates remain board/timing decisions and must be measured before being fixed.
+The cadence column defines the event or source sample that causes publication. It deliberately does not claim a numeric Hz rate: sensor output rates and control-loop frequencies must be fixed from the configured driver timing and measured on the target board, not guessed in this message-contract task.
 
-| Topic | Publisher | Intended consumers | Publication trigger |
+| Topic | Publisher | Intended consumers | Expected update cadence / trigger |
 |---|---|---|---|
 | `SensorAccel` | sensors / IMU driver | EKF, telemetry | Each valid or invalid IMU sample |
 | `SensorGyro` | sensors / IMU driver | EKF, rate control, telemetry | Each IMU sample |
