@@ -126,7 +126,7 @@ TEST(UorbMemory, OperationsDoNotAllocateAfterInitialization)
     (void)topic.publish(warmup);
     ParameterUpdate received{};
     ASSERT_TRUE(subscription.update(received));
-    ASSERT_EQ(registry.find<ParameterUpdate>(TopicId::ParameterUpdate), &topic);
+    ASSERT_EQ(registry.find<ParameterUpdate, 1U>(TopicId::ParameterUpdate), &topic);
     callback_count = 0U;
 
     constexpr std::uint32_t kIterations = 1024U;
@@ -144,7 +144,7 @@ TEST(UorbMemory, OperationsDoNotAllocateAfterInitialization)
         const std::uint64_t publication_generation = topic.publish(message);
         ParameterUpdate copy{};
         const bool copied = subscription.update(copy);
-        const auto* const found = registry.find<ParameterUpdate>(TopicId::ParameterUpdate);
+        const auto* const found = registry.find<ParameterUpdate, 1U>(TopicId::ParameterUpdate);
 
         if (publication_generation != static_cast<std::uint64_t>(sequence) + 1U ||
             !copied || copy.generation != sequence || found != &topic) {
@@ -229,6 +229,6 @@ TEST(UorbRegistry, RejectsDuplicateIdsAndReportsCapacityExhaustion)
     EXPECT_EQ(registry.register_topic(duplicate_id), TopicStatus::AlreadyRegistered);
     EXPECT_EQ(registry.register_topic(other), TopicStatus::Full);
     EXPECT_EQ(registry.size(), 1U);
-    EXPECT_EQ(registry.find<ParameterUpdate>(TopicId::ParameterUpdate), &first);
+    EXPECT_EQ(registry.find<ParameterUpdate, 1U>(TopicId::ParameterUpdate), &first);
     EXPECT_EQ(registry.find<VehicleStatus>(TopicId::ParameterUpdate), nullptr);
 }
