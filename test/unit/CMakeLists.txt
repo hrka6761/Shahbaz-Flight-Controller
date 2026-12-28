@@ -61,7 +61,8 @@ target_include_directories(shahbaz_uorb_safety_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
 shahbaz_add_unit_test(shahbaz_work_queue_test
-    SOURCES work_queue_test.cpp)
+    SOURCES work_queue_test.cpp
+    LIBRARIES Threads::Threads)
 target_include_directories(shahbaz_work_queue_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/include"
