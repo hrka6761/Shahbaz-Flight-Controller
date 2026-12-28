@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <type_traits>
 
 #include "messages.hpp"
 #include "shahbaz/middleware/uorb/Topic.hpp"
@@ -337,18 +336,13 @@ public:
             return ParamStatus::DeferredWhileArmed;
         }
 
-        std::array<Entry, Capacity> snapshot{};
-        {
-            platform::LockGuard state_guard(state_mutex_);
-            snapshot = entries_;
-        }
-
+        // update_mutex_ excludes writers and definitions; concurrent get() calls are read-only.
         if (storage_.write_u32(kVersionKey, version_) != platform::StorageStatus::Ok) {
             mark_save_pending();
             return ParamStatus::StorageError;
         }
 
-        for (const Entry& entry : snapshot) {
+        for (const Entry& entry : entries_) {
             if (!entry.occupied) {
                 continue;
             }
@@ -400,20 +394,18 @@ public:
     {
         platform::LockGuard update_guard(update_mutex_);
 
-        std::array<Entry, Capacity> staged{};
-        {
-            platform::LockGuard state_guard(state_mutex_);
-            staged = entries_;
-        }
-
-        for (Entry& entry : staged) {
+        // Keep only staged value bits on the task stack; the update mutex keeps definitions
+        // and keys stable until the full snapshot has been validated and applied.
+        std::array<std::uint32_t, Capacity> staged_values{};
+        for (std::size_t i = 0U; i < Capacity; ++i) {
+            const Entry& entry = entries_[i];
             if (!entry.occupied) {
                 continue;
             }
             if (entry.type == ParamType::Int32) {
-                entry.int_value = entry.int_default;
+                staged_values[i] = static_cast<std::uint32_t>(entry.int_default);
             } else {
-                entry.float_value = entry.float_default;
+                std::memcpy(&staged_values[i], &entry.float_default, sizeof(float));
             }
         }
 
@@ -421,7 +413,7 @@ public:
         const platform::StorageStatus version_status =
             storage_.read_u32(kVersionKey, stored_version);
         if (version_status == platform::StorageStatus::NotFound) {
-            apply_loaded_values(staged);
+            apply_loaded_values(staged_values);
             return ParamStatus::VersionMismatch;
         }
         if (version_status != platform::StorageStatus::Ok) {
@@ -432,7 +424,8 @@ public:
             return ParamStatus::VersionMismatch;
         }
 
-        for (Entry& entry : staged) {
+        for (std::size_t i = 0U; i < Capacity; ++i) {
+            const Entry& entry = entries_[i];
             if (!entry.occupied) {
                 continue;
             }
@@ -454,7 +447,7 @@ public:
                               "int32 persistence requires 32-bit storage");
                 std::memcpy(&decoded_value, &stored_value, sizeof(decoded_value));
                 if (decoded_value >= entry.int_min && decoded_value <= entry.int_max) {
-                    entry.int_value = decoded_value;
+                    staged_values[i] = stored_value;
                 }
             } else {
                 float stored_value = 0.0F;
@@ -470,7 +463,7 @@ public:
 
                 if (std::isfinite(stored_value) &&
                     stored_value >= entry.float_min && stored_value <= entry.float_max) {
-                    entry.float_value = stored_value;
+                    std::memcpy(&staged_values[i], &stored_value, sizeof(float));
                 }
             }
         }
@@ -575,7 +568,7 @@ private:
         save_pending_ = true;
     }
 
-    void apply_loaded_values(const std::array<Entry, Capacity>& staged) noexcept
+    void apply_loaded_values(const std::array<std::uint32_t, Capacity>& staged_values) noexcept
     {
         msg::ParameterUpdate notification{};
         bool changed = false;
@@ -587,15 +580,20 @@ private:
                 }
 
                 Entry& current = entries_[i];
-                const Entry& loaded = staged[i];
                 if (current.type == ParamType::Int32) {
-                    if (current.int_value != loaded.int_value) {
-                        current.int_value = loaded.int_value;
+                    std::int32_t loaded_value = 0;
+                    std::memcpy(&loaded_value, &staged_values[i], sizeof(loaded_value));
+                    if (current.int_value != loaded_value) {
+                        current.int_value = loaded_value;
                         changed = true;
                     }
-                } else if (current.float_value != loaded.float_value) {
-                    current.float_value = loaded.float_value;
-                    changed = true;
+                } else {
+                    float loaded_value = 0.0F;
+                    std::memcpy(&loaded_value, &staged_values[i], sizeof(loaded_value));
+                    if (current.float_value != loaded_value) {
+                        current.float_value = loaded_value;
+                        changed = true;
+                    }
                 }
             }
 
@@ -620,8 +618,5 @@ private:
     bool save_pending_{false};
     std::array<Entry, Capacity> entries_{};
 };
-
-template <std::size_t Capacity>
-constexpr char ParameterRegistry<Capacity>::kVersionKey[];
 
 } // namespace shahbaz::middleware::parameters
