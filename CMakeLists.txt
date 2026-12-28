@@ -15,6 +15,11 @@ else()
     set(CMAKE_CXX_EXTENSIONS OFF)
     option(SHAHBAZ_BUILD_HOST "Build the host libraries and unit tests" ON)
     option(SHAHBAZ_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" ON)
+    option(SHAHBAZ_ENABLE_THREAD_SANITIZER "Enable ThreadSanitizer (mutually exclusive with ASan/UBSan)" OFF)
+
+    if(SHAHBAZ_ENABLE_THREAD_SANITIZER AND SHAHBAZ_ENABLE_SANITIZERS)
+        message(FATAL_ERROR "ThreadSanitizer must be enabled separately: set SHAHBAZ_ENABLE_SANITIZERS=OFF.")
+    endif()
 
     if(NOT SHAHBAZ_BUILD_HOST)
         message(FATAL_ERROR "Host build is disabled and ESP-IDF was not selected (set IDF_PATH).")
