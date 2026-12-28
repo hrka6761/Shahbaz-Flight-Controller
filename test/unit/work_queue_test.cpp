@@ -114,7 +114,10 @@ public:
 
     void Run() noexcept override
     {
-        runs_.fetch_add(1U, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            runs_.fetch_add(1U, std::memory_order_release);
+        }
         condition_.notify_all();
     }
 
