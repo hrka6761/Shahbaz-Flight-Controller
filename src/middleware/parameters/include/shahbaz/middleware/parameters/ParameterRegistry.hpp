@@ -420,7 +420,7 @@ public:
             return ParamStatus::StorageError;
         }
         if (stored_version != version_) {
-            apply_loaded_values(staged);
+            apply_loaded_values(staged_values);
             return ParamStatus::VersionMismatch;
         }
 
@@ -468,7 +468,7 @@ public:
             }
         }
 
-        apply_loaded_values(staged);
+        apply_loaded_values(staged_values);
         return ParamStatus::Ok;
     }
 
