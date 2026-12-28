@@ -109,6 +109,105 @@ TEST(Messages, NewMessagesStartInvalidAndDisarmed)
     EXPECT_FALSE(shahbaz::msg::ParameterUpdate{}.valid);
 }
 
+TEST(Messages, AllUnavailableFloatingPointFieldsStartAsNan)
+{
+    const auto expect_nan = [](const float value) { EXPECT_TRUE(std::isnan(value)); };
+    const auto expect_nan_array = [&expect_nan](const float* values, const std::size_t count) {
+        for (std::size_t index = 0U; index < count; ++index) {
+            expect_nan(values[index]);
+        }
+    };
+
+    const shahbaz::msg::SensorAccel accel{};
+    expect_nan_array(accel.xyz_m_s2, 3U);
+
+    const shahbaz::msg::SensorGyro gyro{};
+    expect_nan_array(gyro.xyz_rad_s, 3U);
+
+    const shahbaz::msg::SensorBaro baro{};
+    expect_nan(baro.pressure_pa);
+    expect_nan(baro.temperature_c);
+    expect_nan(baro.altitude_rel_m);
+
+    const shahbaz::msg::DistanceSensor distance{};
+    expect_nan(distance.current_distance_m);
+    expect_nan(distance.min_distance_m);
+    expect_nan(distance.max_distance_m);
+
+    const shahbaz::msg::SensorHygrometer hygrometer{};
+    expect_nan(hygrometer.temperature_c);
+    expect_nan(hygrometer.humidity_rh);
+
+    const shahbaz::msg::SensorCombined combined{};
+    expect_nan_array(combined.gyro_rad, 3U);
+    expect_nan_array(combined.accel_m_s2, 3U);
+    expect_nan(combined.gyro_integral_dt_s);
+    expect_nan(combined.accel_integral_dt_s);
+
+    const shahbaz::msg::VehicleAirData air_data{};
+    expect_nan(air_data.baro_alt_rel_m);
+    expect_nan(air_data.pressure_pa);
+    expect_nan(air_data.temperature_c);
+
+    const shahbaz::msg::VehicleAttitude attitude{};
+    expect_nan_array(attitude.q, 4U);
+
+    const shahbaz::msg::VehicleLocalPosition local_position{};
+    expect_nan(local_position.z_m);
+    expect_nan(local_position.vz_m_s);
+    expect_nan(local_position.az_m_s2);
+    expect_nan(local_position.hagl_m);
+    expect_nan(local_position.takeoff_alt_ref_m);
+    expect_nan(local_position.z_uncertainty_m);
+    expect_nan(local_position.vz_uncertainty_m_s);
+    expect_nan(local_position.hagl_uncertainty_m);
+
+    const shahbaz::msg::ManualControlInput manual_input{};
+    expect_nan(manual_input.roll);
+    expect_nan(manual_input.pitch);
+    expect_nan(manual_input.yaw);
+    expect_nan(manual_input.throttle);
+
+    const shahbaz::msg::ManualControlSetpoint manual_setpoint{};
+    expect_nan(manual_setpoint.roll);
+    expect_nan(manual_setpoint.pitch);
+    expect_nan(manual_setpoint.yaw);
+    expect_nan(manual_setpoint.throttle);
+
+    const shahbaz::msg::TrajectorySetpoint trajectory{};
+    expect_nan(trajectory.z_m);
+    expect_nan(trajectory.vz_m_s);
+    expect_nan(trajectory.yaw_rad);
+    expect_nan(trajectory.yawspeed_rad_s);
+    expect_nan(trajectory.tilt_x_rad);
+    expect_nan(trajectory.tilt_y_rad);
+
+    const shahbaz::msg::VehicleAttitudeSetpoint attitude_setpoint{};
+    expect_nan_array(attitude_setpoint.q_d, 4U);
+    expect_nan(attitude_setpoint.yaw_sp_move_rate_rad_s);
+
+    const shahbaz::msg::VehicleRatesSetpoint rates_setpoint{};
+    expect_nan(rates_setpoint.roll_rad_s);
+    expect_nan(rates_setpoint.pitch_rad_s);
+    expect_nan(rates_setpoint.yaw_rad_s);
+
+    const shahbaz::msg::VehicleTorqueSetpoint torque_setpoint{};
+    expect_nan_array(torque_setpoint.xyz, 3U);
+
+    const shahbaz::msg::VehicleThrustSetpoint thrust_setpoint{};
+    expect_nan_array(thrust_setpoint.xyz, 3U);
+
+    const shahbaz::msg::ActuatorMotors motors{};
+    expect_nan_array(motors.control, 4U);
+
+    const shahbaz::msg::ControlAllocatorStatus allocator_status{};
+    expect_nan(allocator_status.limiting_scale);
+    expect_nan(allocator_status.achieved_thrust);
+
+    const shahbaz::msg::VehicleCommand command{};
+    expect_nan_array(command.param, 7U);
+}
+
 TEST(Messages, InvalidFloatFieldsUseNanAndQuaternionResetUsesIdentity)
 {
     const shahbaz::msg::SensorAccel accel{};
