@@ -75,7 +75,7 @@ public:
     {
         return static_cast<std::uint16_t>(topic_id_);
     }
-    [[nodiscard]] const void* type_tag() const noexcept override { return topic_type_tag<Message>(); }
+    [[nodiscard]] const void* type_tag() const noexcept override { return topic_type_tag<Topic<Message, MaxCallbacks>>(); }
 
     /** @brief Publishes one complete snapshot and invokes registered callbacks synchronously. */
     [[nodiscard]] std::uint64_t publish(const Message& message) noexcept
