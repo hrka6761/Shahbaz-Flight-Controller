@@ -127,6 +127,32 @@ private:
     std::condition_variable& condition_;
 };
 
+class OneShotFailNotify final : public shahbaz::platform::TaskNotify {
+public:
+    shahbaz::platform::RtosStatus notify() noexcept override
+    {
+        ++notifications;
+        if (fail_next_) {
+            fail_next_ = false;
+            return shahbaz::platform::RtosStatus::ResourceError;
+        }
+        return shahbaz::platform::RtosStatus::Ok;
+    }
+
+    shahbaz::platform::RtosStatus wait(
+        std::uint32_t timeout_us, std::uint32_t& value) noexcept override
+    {
+        (void)timeout_us;
+        value = 0U;
+        return shahbaz::platform::RtosStatus::Timeout;
+    }
+
+    std::uint32_t notifications{0U};
+
+private:
+    bool fail_next_{true};
+};
+
 class ModuleProbe final : public shahbaz::middleware::ModuleBase {
 public:
     void print_status() const noexcept override {}
@@ -312,6 +338,26 @@ TEST(WorkQueueManager, RegistersEachStandardQueueOnlyOnce)
     EXPECT_EQ(manager.get(shahbaz::middleware::work_queue::WorkQueueId::I2c0), &queue0);
     EXPECT_EQ(manager.get(shahbaz::middleware::work_queue::WorkQueueId::System), &queue1);
     EXPECT_EQ(manager.get(static_cast<shahbaz::middleware::work_queue::WorkQueueId>(255U)), nullptr);
+}
+
+TEST(WorkQueue, WakeFailureKeepsEntryQueuedAndAllowsNotificationRetry)
+{
+    shahbaz::test::HostMutex mutex;
+    shahbaz::test::FakeClock clock;
+    WorkQueue queue{mutex};
+    OneShotFailNotify wakeup;
+    Probe item{queue, clock};
+
+    EXPECT_EQ(queue.attach_wakeup(wakeup), WorkQueueStatus::Ok);
+    EXPECT_EQ(item.ScheduleNow(), WorkQueueStatus::WakeFailed);
+    EXPECT_EQ(queue.size(), 1U);
+    EXPECT_EQ(wakeup.notifications, 1U);
+
+    EXPECT_EQ(item.ScheduleNow(), WorkQueueStatus::Ok);
+    EXPECT_EQ(queue.size(), 1U);
+    EXPECT_EQ(wakeup.notifications, 2U);
+    EXPECT_TRUE(queue.run_one(clock.now()));
+    EXPECT_EQ(item.runs, 1U);
 }
 
 TEST(WorkQueue, AllowsOnlyOneRunnerWakeupOwnerAtATime)
