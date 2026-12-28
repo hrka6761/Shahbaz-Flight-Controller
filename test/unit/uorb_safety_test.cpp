@@ -140,7 +140,7 @@ TEST(UorbMemory, OperationsDoNotAllocateAfterInitialization)
     shahbaz::test::HostMutex registry_mutex;
     shahbaz::test::HostMutex data_mutex;
     shahbaz::test::HostMutex callback_mutex;
-    Topic<ParameterUpdate, 1U> topic{TopicId::ParameterUpdate, data_mutex, callback_mutex};
+    Topic<ParameterUpdate> topic{TopicId::ParameterUpdate, data_mutex, callback_mutex};
     TopicRegistry<1U> registry{registry_mutex};
     Subscription<ParameterUpdate> subscription{topic};
 
@@ -159,8 +159,8 @@ TEST(UorbMemory, OperationsDoNotAllocateAfterInitialization)
     (void)topic.publish(warmup);
     ParameterUpdate received{};
     ASSERT_TRUE(subscription.update(received));
-    ASSERT_EQ(registry.find<ParameterUpdate, 1U>(TopicId::ParameterUpdate), &topic);
-    ASSERT_EQ(registry.find<ParameterUpdate>(TopicId::ParameterUpdate), nullptr);
+    ASSERT_EQ(registry.find<ParameterUpdate>(TopicId::ParameterUpdate), &topic);
+    ASSERT_EQ((registry.find<ParameterUpdate, 1U>(TopicId::ParameterUpdate)), nullptr);
     callback_count = 0U;
 
     constexpr std::uint32_t kIterations = 1024U;
@@ -308,6 +308,6 @@ TEST(UorbRegistry, RejectsDuplicateIdsAndReportsCapacityExhaustion)
     EXPECT_EQ(registry.register_topic(duplicate_id), TopicStatus::AlreadyRegistered);
     EXPECT_EQ(registry.register_topic(other), TopicStatus::Full);
     EXPECT_EQ(registry.size(), 1U);
-    EXPECT_EQ(registry.find<ParameterUpdate, 1U>(TopicId::ParameterUpdate), &first);
+    EXPECT_EQ(registry.find<ParameterUpdate>(TopicId::ParameterUpdate), &first);
     EXPECT_EQ(registry.find<VehicleStatus>(TopicId::ParameterUpdate), nullptr);
 }
