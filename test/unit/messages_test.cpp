@@ -4,6 +4,7 @@
  */
 
 #include <cmath>
+#include <cstddef>
 #include <type_traits>
 
 #include <gtest/gtest.h>
