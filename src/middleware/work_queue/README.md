@@ -1,9 +1,27 @@
 # Cooperative Work Queue
 
-`WorkQueue` is a fixed-capacity (32 item) deadline queue with no runtime allocation. A platform task should call `run_one(now_us)` repeatedly and wait/yield when it returns false. Queue users inject a mutex and monotonic clock function; tests can inject `FakeClock` for deterministic deadlines.
+## Queue contract
 
-`ScheduleNow`, `ScheduleDelayed`, `ScheduleOnInterval`, and `ScheduleClear` provide deduplicated scheduling, deadlines, recurring execution, and cancellation. The queue removes an item while holding its mutex, then calls `Run()` after unlocking. One consumer task per queue guarantees serialized callbacks; callbacks must remain bounded and must not block. Destroying a work item removes any pending entry, so the queue and clock context must outlive the work item.
+`WorkQueue` uses fixed storage for 32 entries and performs no runtime allocation. Its scheduling state is protected by the injected `platform::Mutex`. There is one serialized consumer per queue: `run_one(now_us)` returns false while another consumer is executing a callback. Callbacks run outside the queue lock and must be bounded and non-blocking.
 
-`WorkQueueManager` maps the six standard queue IDs (`I2c0`, `Estimator`, `RateControl`, `FlightControl`, `Comms`, `System`) to queues. Registration is intended for startup before concurrent use. `ModuleBase` provides explicit start/stop state checks and a status hook.
+`ScheduleNow`, `ScheduleDelayed`, `ScheduleOnInterval`, and `ScheduleClear` support immediate, delayed, periodic, and cancellation operations. Duplicate schedules coalesce to the earliest pending deadline. Periodic deadlines are measured from callback completion; a zero interval and an overflowing absolute deadline are rejected.
 
-The unit tests cover deterministic delayed and interval deadlines, duplicate scheduling, cancellation, and module lifecycle. Host CTest and scheduling concurrency/integration verification remain required before marking T2.3 passed.
+Cancellation while an item is queued removes it. Cancellation while its callback is running also clears its periodic interval, preventing an automatic repeat after the callback returns. A callback may explicitly schedule itself again. A running item occupies one of the 32 capacity slots, so a periodic item always has room for its next entry unless it was explicitly queued by its callback.
+
+The queue exposes its next deadline and a bounded timeout for `TaskNotify::wait()`. Scheduling is task-context only; the ordinary mutex and notification contracts are not ISR-safe.
+
+## Task runner
+
+`WorkQueueRunner` binds one queue to one `platform::Rtos` task, one `TaskNotify`, and one completion `BinarySemaphore`. It repeatedly runs due work, then waits either until the next deadline or until new work is scheduled. Notifications prevent a newly scheduled item from being missed while the runner is waiting. `stop(timeout_us)` requests task exit and waits for completion; it must be called by the lifecycle-owning task, not by a callback or ISR.
+
+Task name, stack size, priority, and core affinity are supplied by the caller. Core affinity, task priority, and stack sizing must be selected only after target task inventory and measurements; this component does not assign a policy. The queue, runner, notification, completion semaphore, and all work items must outlive the task. An item must not be destroyed while its `Run()` callback is in flight; `ScheduleClear()` cancels future work but is not a join operation.
+
+## Queue manager and module lifecycle
+
+`WorkQueueManager` maps the six standard queue IDs (`I2c0`, `Estimator`, `RateControl`, `FlightControl`, `Comms`, `System`) to non-owning queue references. Register queues during single-threaded startup before concurrent use.
+
+`ModuleBase` provides explicit start/stop state checks. Lifecycle calls belong to one controlling task and are not internally synchronized. A derived `on_start()` must roll back any partially acquired resources if it fails; a running module must be stopped before destruction.
+
+## Verification scope
+
+Host tests cover deterministic deadlines, duplicate scheduling, periodic execution, cancellation during a callback, single-consumer serialization, fixed capacity, manager registration, and the RTOS task-runner wake/stop path using Host fakes. This verifies portable scheduling behavior, not ESP-IDF task timing, target priorities, stack high-water marks, watchdog behavior, or flight readiness.
