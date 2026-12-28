@@ -8,7 +8,7 @@
 
 Cancellation while an item is queued removes it. Cancellation while its callback is running also clears its periodic interval, preventing an automatic repeat after the callback returns. A callback may explicitly schedule itself again. A running item occupies one of the 32 capacity slots, so a periodic item always has room for its next entry unless it was explicitly queued by its callback.
 
-The queue exposes its next deadline and a bounded timeout for `TaskNotify::wait()`. Scheduling is task-context only; the ordinary mutex and notification contracts are not ISR-safe.
+The queue exposes its next deadline and a bounded timeout for `TaskNotify::wait()`. If `schedule()` returns `WakeFailed`, the item remains queued; the caller must restore a functioning notification path and schedule the item again to retry the wakeup. Scheduling is task-context only; the ordinary mutex and notification contracts are not ISR-safe.
 
 ## Task runner
 
