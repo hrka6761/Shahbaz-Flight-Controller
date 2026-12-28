@@ -6,7 +6,7 @@
 
 برد معرفی‌شده برای پروژه ESP32-S3-WROOM-1 N8R2 با ESP-IDF و FreeRTOS است. کد پرواز از طریق رابط‌های مستقل در `platform/include/` با سخت‌افزار کار می‌کند. `main/` سامانه را راه‌اندازی می‌کند؛ `src/modules/` منطق سطح‌بالا را اجرا می‌کند؛ پیام‌های `msg/` و میان‌افزار `src/middleware/uorb/` ارتباط ماژول‌ها را فراهم می‌کنند؛ درایورها در `src/drivers/` و کتابخانه‌های مشترک در `src/lib/` هستند. جزئیات ESP32-S3 در `platform/esp32s3/` و پیکربندی فعلی بورد در `boards/esp32s3_n16r8/` قرار می‌گیرند.
 
-طبق [صفحه محصول](https://thecaferobot.com/store/esp32-s3-wroom-1-development-board)، برد عرضه‌شده N8R2 با Flash برابر ۸ MB و PSRAM برابر ۲ MB است؛ [دیتاشیت Espressif](https://www.espressif.com/sites/default/files/documentation/esp32-s3-wroom-1_wroom-1u_datasheet_en.pdf) هر دو حافظه این مدل را Quad SPI معرفی می‌کند. نوشته روی ماژول فیزیکی هنوز تأیید نشده است. پیکربندی فعلی پروژه برای N16R8 با Flash برابر ۱۶ MB و PSRAM هشت‌مگابایتی Octal است؛ پیش از فلش روی برد معرفی‌شده باید پیکربندی اصلاح و Firmware دوباره ساخته شود.
+طبق [صفحه محصول](https://thecaferobot.com/store/esp32-s3-wroom-1-development-board)، مدل معرفی‌شده ESP32-S3-WROOM-1 N8R2 با Flash برابر ۸ MB و PSRAM برابر ۲ MB است؛ [دیتاشیت Espressif](https://www.espressif.com/sites/default/files/documentation/esp32-s3-wroom-1_wroom-1u_datasheet_en.pdf) رابط هر دو حافظه را Quad SPI معرفی می‌کند. `boards/esp32s3_n16r8/sdkconfig.defaults` اکنون به‌طور موقت همین پروفایل حافظه N8R2 را انتخاب می‌کند؛ نام پوشه فعلاً به‌دلیل وابستگی‌های CMake قدیمی باقی مانده و نشان‌دهنده مدل واقعی ماژول نیست. نوشته روی ماژول فیزیکی هنوز تأیید نشده است؛ تا تطبیق نوشته، فلش‌کردن ممنوع است. فرکانس CPU و نرخ tick نیز تا تحلیل زمان‌بندی روی مقدار پیش‌فرض ESP-IDF باقی می‌مانند.
 
 محورها و واحدها مطابق قرارداد معماری هستند: فریم محلی NED با محور Down مثبت، فریم بدنه FRD و واحدهای SI. حلقه‌های حساس پرواز پس از راه‌اندازی حافظه پویا تخصیص نمی‌دهند و نباید به API اختصاصی ESP-IDF وابسته شوند.
 
@@ -40,7 +40,7 @@ ctest --test-dir build --output-on-failure
 
 ASan و UBSan با GCC/Clang فعال می‌شوند. جزئیات و محدودیت MSVC در [`cmake/README.md`](cmake/README.md) آمده است.
 
-برای هدف سخت‌افزاری، ESP-IDF 5.4.4 را فعال کنید و از ریشه پروژه `idf.py set-target esp32s3` و سپس `idf.py build` را اجرا کنید. تنظیمات بورد در `boards/esp32s3_n16r8/` قرار دارد؛ بیلد متقاطع تا در دسترس بودن سورس ESP-IDF قابل تأیید نیست.
+برای هدف سخت‌افزاری، ESP-IDF 5.4.4 را فعال کنید و از ریشه پروژه `idf.py set-target esp32s3` و سپس `idf.py build` را اجرا کنید. تنظیمات حافظه در `boards/esp32s3_n16r8/sdkconfig.defaults` است؛ این پروفایل فعلاً برای N8R2 فهرست‌شده تنظیم شده، اما پیش از هرگونه فلش باید نوشته ماژول فیزیکی تأیید شود.
 
 ## مستندات
 
