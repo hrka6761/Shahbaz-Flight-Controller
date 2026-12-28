@@ -99,28 +99,39 @@ TEST(QuaternionMath, ZeroQuaternionNormalizesSafelyToIdentity)
     EXPECT_FLOAT_EQ(quaternion.x, 0.0F);
 }
 
-TEST(QuaternionMath, GimbalLockProducesFiniteEulerAngles)
+TEST(QuaternionMath, GimbalLockProducesFiniteEulerAnglesAtBothSigns)
 {
-    const Quatf quaternion = Quatf::from_euler(0.3F, 1.57079632679F, -0.8F);
-    const Vector3f euler = quaternion.to_euler();
-    EXPECT_TRUE(euler.is_finite());
-    EXPECT_NEAR(euler.y, 1.57079632679F, 1.0e-5F);
-}
-
-TEST(QuaternionMath, EulerPitchRemainsAccurateNearPositiveAndNegativeGimbalLock)
-{
-    const float near_positive_gimbal = 0.5F * shahbaz::math::kPi - 1.0e-3F;
-    const float near_negative_gimbal = -0.5F * shahbaz::math::kPi + 1.0e-3F;
-
-    const Quatf positive = Quatf::from_euler(0.3F, near_positive_gimbal, -0.8F);
-    const Quatf negative = Quatf::from_euler(0.3F, near_negative_gimbal, -0.8F);
+    const float half_pi = 0.5F * shahbaz::math::kPi;
+    const Quatf positive = Quatf::from_euler(0.3F, half_pi, -0.8F);
+    const Quatf negative = Quatf::from_euler(0.3F, -half_pi, -0.8F);
     const Vector3f positive_euler = positive.to_euler();
     const Vector3f negative_euler = negative.to_euler();
 
     EXPECT_TRUE(positive_euler.is_finite());
     EXPECT_TRUE(negative_euler.is_finite());
-    EXPECT_NEAR(positive_euler.y, near_positive_gimbal, 1.0e-4F);
-    EXPECT_NEAR(negative_euler.y, near_negative_gimbal, 1.0e-4F);
+    EXPECT_NEAR(positive_euler.y, half_pi, 1.0e-5F);
+    EXPECT_NEAR(negative_euler.y, -half_pi, 1.0e-5F);
+}
+
+TEST(QuaternionMath, EulerPitchRemainsAccurateNearPositiveAndNegativeGimbalLock)
+{
+    constexpr float offsets[] = {1.0e-2F, 1.0e-3F, 1.0e-4F, 1.0e-5F};
+    const float half_pi = 0.5F * shahbaz::math::kPi;
+
+    for (const float offset : offsets) {
+        const float near_positive_gimbal = half_pi - offset;
+        const float near_negative_gimbal = -half_pi + offset;
+
+        const Quatf positive = Quatf::from_euler(0.3F, near_positive_gimbal, -0.8F);
+        const Quatf negative = Quatf::from_euler(0.3F, near_negative_gimbal, -0.8F);
+        const Vector3f positive_euler = positive.to_euler();
+        const Vector3f negative_euler = negative.to_euler();
+
+        EXPECT_TRUE(positive_euler.is_finite());
+        EXPECT_TRUE(negative_euler.is_finite());
+        EXPECT_NEAR(positive_euler.y, near_positive_gimbal, 1.0e-5F) << "offset=" << offset;
+        EXPECT_NEAR(negative_euler.y, near_negative_gimbal, 1.0e-5F) << "offset=" << offset;
+    }
 }
 
 TEST(ScalarMath, WrapPiAndGradualHandleBoundaries)
