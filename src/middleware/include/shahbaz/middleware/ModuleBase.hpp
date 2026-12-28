@@ -7,7 +7,13 @@ namespace shahbaz::middleware {
 
 enum class ModuleStatus : std::uint8_t { Ok, InvalidState, StartFailed };
 
-/** @brief Base lifecycle; derived modules own their resources and implement bounded start/stop. */
+/**
+ * @brief Explicit module lifecycle controlled by one task.
+ *
+ * start()/stop() are not internally synchronized. Derived on_start() implementations
+ * must roll back partial resource acquisition when returning failure. A running
+ * module must be stopped before destruction; on_stop() must release its resources.
+ */
 class ModuleBase {
 public:
     virtual ~ModuleBase() = default;
