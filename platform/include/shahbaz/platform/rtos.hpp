@@ -15,7 +15,7 @@ public:
 };
 class LockGuard final {
 public:
-    explicit LockGuard(Mutex& mutex) noexcept : mutex_(mutex) {}
+    explicit LockGuard(Mutex& mutex) noexcept : mutex_(mutex) { mutex_.lock(); }
     ~LockGuard() { mutex_.unlock(); }
     LockGuard(const LockGuard&) = delete;
     LockGuard& operator=(const LockGuard&) = delete;
