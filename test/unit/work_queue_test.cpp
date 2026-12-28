@@ -324,7 +324,7 @@ TEST(WorkQueueRunner, WakesForScheduledWorkAndStopsItsDedicatedTask)
         queue, wakeup, stopped, &monotonic_now, nullptr};
     shahbaz::test::HostRtos rtos;
     const shahbaz::platform::TaskConfig config{"wq-test", 4096U, 1U, -1};
-    shahbaz::shahbaz::platform::TaskHandle handle = nullptr;
+    shahbaz::platform::TaskHandle handle = nullptr;
     std::atomic<std::uint32_t> runs{0U};
     std::mutex wait_mutex;
     std::condition_variable wait_condition;
