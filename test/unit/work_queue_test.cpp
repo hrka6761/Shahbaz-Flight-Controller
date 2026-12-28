@@ -314,6 +314,22 @@ TEST(WorkQueueManager, RegistersEachStandardQueueOnlyOnce)
     EXPECT_EQ(manager.get(static_cast<shahbaz::middleware::work_queue::WorkQueueId>(255U)), nullptr);
 }
 
+TEST(WorkQueue, AllowsOnlyOneRunnerWakeupOwnerAtATime)
+{
+    shahbaz::test::HostMutex mutex;
+    WorkQueue queue{mutex};
+    shahbaz::test::HostTaskNotify first_wakeup;
+    shahbaz::test::HostTaskNotify second_wakeup;
+
+    EXPECT_EQ(queue.attach_wakeup(first_wakeup), WorkQueueStatus::Ok);
+    EXPECT_EQ(queue.attach_wakeup(first_wakeup), WorkQueueStatus::InvalidArgument);
+    EXPECT_EQ(queue.attach_wakeup(second_wakeup), WorkQueueStatus::InvalidArgument);
+
+    queue.detach_wakeup(first_wakeup);
+    EXPECT_EQ(queue.attach_wakeup(second_wakeup), WorkQueueStatus::Ok);
+    queue.detach_wakeup(second_wakeup);
+}
+
 TEST(WorkQueueRunner, WakesForScheduledWorkAndStopsItsDedicatedTask)
 {
     shahbaz::test::HostMutex mutex;
