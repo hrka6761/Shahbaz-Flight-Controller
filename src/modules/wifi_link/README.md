@@ -75,12 +75,16 @@ Packet types:
 A `SessionManager` is shared across all peer endpoints. Each connected phone
 has its own `WifiLinkHandshakeServer`, `HmacAuthenticator`,
 `ProtocolCodec`, `HeartbeatMonitor`, and peer-bound `WifiTransport`.
-Authentication alone does not grant control. The first authenticated phone
-sending `StartControl` becomes the sole control owner. Other authenticated
-phones may remain connected, but their start/manual/command packets are
-rejected while the owner holds control. `StopControl`, peer disconnect, or
-authenticated-heartbeat timeout releases ownership. Manual-control and vehicle
-commands are accepted only from the current owner while its heartbeat is fresh.
+Authentication alone does not grant control. A peer must first send an authenticated `Heartbeat`; application
+authentication alone does not assert `LinkStatus.connected`. The first
+authenticated phone sending `StartControl` with a fresh heartbeat becomes the
+sole control owner. Other authenticated phones may continue sending heartbeat
+packets, but those packets do not overwrite the current owner's LinkStatus and
+their start/manual/command packets are rejected while the owner holds control.
+`StopControl` releases only control ownership (the authenticated Wi-Fi link
+remains connected); peer disconnect or heartbeat timeout releases ownership
+and invalidates that peer's session. Manual-control and vehicle commands are
+accepted only from the current owner while its heartbeat is fresh.
 
 ## Payloads
 

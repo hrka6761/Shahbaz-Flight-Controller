@@ -440,33 +440,60 @@ TEST(WifiLinkEndpoint, SecondAuthenticatedClientCannotControlUntilOwnerReleases)
     std::array<std::uint8_t, kMaxPacketSize> wire{};
     std::size_t wire_length = 0U;
 
+    // Authentication alone must not assert LinkStatus.connected or grant control.
     ASSERT_TRUE(first_sender.encode(
         1U, PacketType::StartControl, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
     first_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(first_endpoint.poll(900U), Status::Unauthenticated);
+    EXPECT_EQ(sessions.owner(), 0U);
+    EXPECT_FALSE(first_publisher.link.connected);
+
+    // A real authenticated heartbeat proves application-level liveness.
+    ASSERT_TRUE(first_sender.encode(
+        2U, PacketType::Heartbeat, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    first_transport.queue(wire.data(), wire_length);
     EXPECT_EQ(first_endpoint.poll(1000U), Status::Ok);
+    EXPECT_TRUE(first_publisher.link.connected);
+    EXPECT_EQ(sessions.owner(), 0U);
+
+    ASSERT_TRUE(first_sender.encode(
+        3U, PacketType::StartControl, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    first_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(first_endpoint.poll(1050U), Status::Ok);
     EXPECT_EQ(sessions.owner(), 42U);
     EXPECT_TRUE(first_publisher.link.connected);
 
+    // A second authenticated peer may heartbeat, but may not overwrite the
+    // current owner's LinkStatus or obtain control.
     ASSERT_TRUE(second_sender.encode(
-        1U, PacketType::StartControl, nullptr, 0U,
+        1U, PacketType::Heartbeat, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
     second_transport.queue(wire.data(), wire_length);
-    EXPECT_EQ(second_endpoint.poll(1100U), Status::NotOwner);
+    EXPECT_EQ(second_endpoint.poll(1100U), Status::Ok);
+    EXPECT_EQ(second_publisher.link_count, 0U);
+
+    ASSERT_TRUE(second_sender.encode(
+        2U, PacketType::StartControl, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    second_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(second_endpoint.poll(1150U), Status::NotOwner);
     EXPECT_EQ(sessions.owner(), 42U);
 
     ManualControlPayload manual{0.1F, -0.2F, 0.3F, 0.6F};
     std::array<std::uint8_t, ManualControlCodec::kPayloadSize> manual_payload{};
     ASSERT_TRUE(ManualControlCodec::encode(manual, manual_payload.data()));
     ASSERT_TRUE(second_sender.encode(
-        2U, PacketType::ManualControl, manual_payload.data(), manual_payload.size(),
+        3U, PacketType::ManualControl, manual_payload.data(), manual_payload.size(),
         wire.data(), wire.size(), wire_length));
     second_transport.queue(wire.data(), wire_length);
     EXPECT_EQ(second_endpoint.poll(1200U), Status::NotOwner);
     EXPECT_EQ(second_publisher.manual_count, 0U);
 
     ASSERT_TRUE(first_sender.encode(
-        2U, PacketType::ManualControl, manual_payload.data(), manual_payload.size(),
+        4U, PacketType::ManualControl, manual_payload.data(), manual_payload.size(),
         wire.data(), wire.size(), wire_length));
     first_transport.queue(wire.data(), wire_length);
     EXPECT_EQ(first_endpoint.poll(1300U), Status::Ok);
@@ -474,22 +501,22 @@ TEST(WifiLinkEndpoint, SecondAuthenticatedClientCannotControlUntilOwnerReleases)
     EXPECT_NEAR(first_publisher.manual.throttle, 0.6F, 0.0001F);
 
     ASSERT_TRUE(first_sender.encode(
-        3U, PacketType::StopControl, nullptr, 0U,
+        5U, PacketType::StopControl, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
     first_transport.queue(wire.data(), wire_length);
     EXPECT_EQ(first_endpoint.poll(1400U), Status::Ok);
     EXPECT_EQ(sessions.owner(), 0U);
-    EXPECT_FALSE(first_publisher.link.connected);
+    EXPECT_TRUE(first_publisher.link.connected);
 
     ASSERT_TRUE(second_sender.encode(
-        3U, PacketType::StartControl, nullptr, 0U,
+        4U, PacketType::StartControl, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
     second_transport.queue(wire.data(), wire_length);
     EXPECT_EQ(second_endpoint.poll(1500U), Status::Ok);
     EXPECT_EQ(sessions.owner(), 43U);
 
     ASSERT_TRUE(second_sender.encode(
-        4U, PacketType::ManualControl, manual_payload.data(), manual_payload.size(),
+        5U, PacketType::ManualControl, manual_payload.data(), manual_payload.size(),
         wire.data(), wire.size(), wire_length));
     second_transport.queue(wire.data(), wire_length);
     EXPECT_EQ(second_endpoint.poll(1600U), Status::Ok);
@@ -499,7 +526,7 @@ TEST(WifiLinkEndpoint, SecondAuthenticatedClientCannotControlUntilOwnerReleases)
     telemetry.timestamp_us = 1700U;
     telemetry.altitude_valid = true;
     telemetry.altitude_m = 1.0F;
-    EXPECT_EQ(second_endpoint.send_telemetry(5U, telemetry), Status::Ok);
+    EXPECT_EQ(second_endpoint.send_telemetry(6U, telemetry), Status::Ok);
     EXPECT_GT(second_transport.sent_length(), 0U);
 
     EXPECT_EQ(second_endpoint.poll(200000U), Status::Timeout);

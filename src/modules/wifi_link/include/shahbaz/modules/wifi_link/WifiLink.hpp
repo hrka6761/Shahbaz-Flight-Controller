@@ -1173,12 +1173,10 @@ public:
         const std::uint32_t timeout_us = 0U) noexcept
     {
         if (!transport_.connected()) {
-            release_if_owner();
-            codec_.invalidate_session();
-            heartbeat_.reset();
-            publisher_.publish_link(heartbeat_.status(now_us, -127));
+            invalidate_peer(now_us, -127);
             return Status::Disconnected;
         }
+
         std::array<std::uint8_t, kMaxPacketSize> wire{};
         std::size_t received = 0U;
         const platform::WifiStatus transport_status = transport_.receive(
@@ -1187,18 +1185,14 @@ public:
             std::int8_t current_rssi = -127;
             (void)transport_.client_rssi(current_rssi);
             if (heartbeat_.seen() && !heartbeat_.fresh(now_us)) {
-                release_if_owner();
-                codec_.invalidate_session();
-                heartbeat_.reset();
+                invalidate_peer(now_us, current_rssi);
+            } else if (may_publish_link_status()) {
+                publisher_.publish_link(heartbeat_.status(now_us, current_rssi));
             }
-            publisher_.publish_link(heartbeat_.status(now_us, current_rssi));
             return Status::Timeout;
         }
         if (transport_status == platform::WifiStatus::Disconnected) {
-            release_if_owner();
-            codec_.invalidate_session();
-            heartbeat_.reset();
-            publisher_.publish_link(heartbeat_.status(now_us, -127));
+            invalidate_peer(now_us, -127);
             return Status::Disconnected;
         }
         if (transport_status == platform::WifiStatus::BufferTooSmall) {
@@ -1216,39 +1210,42 @@ public:
         switch (packet.type) {
         case PacketType::StartControl:
             if (packet.payload_length != 0U) return Status::Invalid;
+            // A successful application handshake is not a heartbeat. The peer
+            // must first prove liveness with an authenticated heartbeat.
+            if (!heartbeat_.fresh(now_us)) return Status::Unauthenticated;
             if (!sessions_.claim_control(packet.client_id, packet.session_id)) {
                 return Status::NotOwner;
             }
-            heartbeat_.authenticated_heartbeat(now_us, packet.client_id);
             publisher_.publish_link(heartbeat_.status(now_us, rssi));
             return Status::Ok;
+
         case PacketType::StopControl:
             if (packet.payload_length != 0U) return Status::Invalid;
             if (!sessions_.is_control_owner(packet.client_id, packet.session_id)) {
                 return Status::NotOwner;
             }
             sessions_.release_control(packet.client_id, packet.session_id);
-            heartbeat_.reset();
+            // Releasing control does not mean the Wi-Fi/authenticated heartbeat
+            // connection has disconnected. Keep the heartbeat monitor alive.
             publisher_.publish_link(heartbeat_.status(now_us, rssi));
             return Status::Ok;
+
         case PacketType::Heartbeat:
             if (packet.payload_length != 0U) return Status::Invalid;
-            if (!sessions_.is_control_owner(packet.client_id, packet.session_id)) {
-                return Status::NotOwner;
-            }
             heartbeat_.authenticated_heartbeat(now_us, packet.client_id);
-            publisher_.publish_link(heartbeat_.status(now_us, rssi));
+            // A non-owner's heartbeat must not overwrite the current owner's
+            // global LinkStatus or refresh the owner's loss timer.
+            if (may_publish_link_status()) {
+                publisher_.publish_link(heartbeat_.status(now_us, rssi));
+            }
             return Status::Ok;
+
         case PacketType::ManualControl: {
             if (!sessions_.is_control_owner(packet.client_id, packet.session_id)) {
                 return Status::NotOwner;
             }
             if (!heartbeat_.fresh(now_us)) {
-                if (heartbeat_.seen()) {
-                    release_if_owner();
-                    codec_.invalidate_session();
-                    heartbeat_.reset();
-                }
+                invalidate_peer(now_us, rssi);
                 return Status::Unauthenticated;
             }
             msg::ManualControlSetpoint manual{};
@@ -1258,16 +1255,13 @@ public:
             publisher_.publish_manual(manual);
             return Status::Ok;
         }
+
         case PacketType::VehicleCommand: {
             if (!sessions_.is_control_owner(packet.client_id, packet.session_id)) {
                 return Status::NotOwner;
             }
             if (!heartbeat_.fresh(now_us)) {
-                if (heartbeat_.seen()) {
-                    release_if_owner();
-                    codec_.invalidate_session();
-                    heartbeat_.reset();
-                }
+                invalidate_peer(now_us, rssi);
                 return Status::Unauthenticated;
             }
             msg::VehicleCommand command{};
@@ -1277,6 +1271,7 @@ public:
             publisher_.publish_command(command);
             return Status::Ok;
         }
+
         case PacketType::Telemetry:
             return Status::Invalid;
         }
@@ -1290,11 +1285,7 @@ public:
             return Status::NotOwner;
         }
         if (!heartbeat_.fresh(telemetry.timestamp_us)) {
-            if (heartbeat_.seen()) {
-                release_if_owner();
-                codec_.invalidate_session();
-                heartbeat_.reset();
-            }
+            invalidate_peer(telemetry.timestamp_us, -127);
             return Status::Unauthenticated;
         }
         std::array<std::uint8_t, TelemetryCodec::kWireSize> payload{};
@@ -1311,9 +1302,28 @@ public:
     }
 
 private:
-    void release_if_owner() noexcept
+    [[nodiscard]] bool is_owner() const noexcept
     {
-        sessions_.release_control(codec_.client_id(), codec_.session_id());
+        return sessions_.is_control_owner(codec_.client_id(), codec_.session_id());
+    }
+
+    [[nodiscard]] bool may_publish_link_status() const noexcept
+    {
+        return sessions_.owner() == 0U || is_owner();
+    }
+
+    void invalidate_peer(
+        const std::uint64_t now_us, const std::int8_t rssi_dbm) noexcept
+    {
+        const bool was_owner = is_owner();
+        if (was_owner) {
+            sessions_.release_control(codec_.client_id(), codec_.session_id());
+        }
+        codec_.invalidate_session();
+        heartbeat_.reset();
+        if (was_owner || sessions_.owner() == 0U) {
+            publisher_.publish_link(heartbeat_.status(now_us, rssi_dbm));
+        }
     }
 
     platform::WifiTransport& transport_;
