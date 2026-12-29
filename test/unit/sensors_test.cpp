@@ -347,7 +347,7 @@ TEST(SensorPipeline, PublishesCombinedImuAndAirDataThroughTypedUorbTopics)
         GyroscopeCalibration{Rotation::R0}
     };
     auto accel = make_accel(1000000U, 0.0F, 0.0F, 9.8F);
-    auto gyro = make_gyro(1000000U, 0.0F, 0.0F, 0.0F);
+    auto gyro = make_gyro(1000000U, 0.0F, 0.0F, 1.0F);
     shahbaz::msg::SensorCombined combined{};
     bool published = true;
     ASSERT_TRUE(imu.process_and_publish(
