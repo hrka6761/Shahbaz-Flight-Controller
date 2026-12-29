@@ -59,11 +59,14 @@ public:
             // and BAD_SIGNATURE into INCOMPLETE (0) after resetting its state.
             // Observe its documented parse_error counter rather than assuming
             // the framing return value exposes those rejected frames.
-            if (rx_status_.parse_error != parse_errors_before) {
-                ++stats_.parse_errors;
-                continue;
-            }
             if (framing != MAVLINK_FRAMING_OK) {
+                // Incomplete bytes do not change this counter. Errors such as
+                // BAD_CRC/BAD_SIGNATURE are converted to INCOMPLETE by the
+                // official wrapper after incrementing parse_error. Unsigned
+                // arithmetic also handles its 8-bit counter wrap.
+                const std::uint8_t parse_error_delta =
+                    static_cast<std::uint8_t>(rx_status_.parse_error - parse_errors_before);
+                stats_.parse_errors += parse_error_delta;
                 continue;
             }
 
