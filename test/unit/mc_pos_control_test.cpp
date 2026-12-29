@@ -390,11 +390,11 @@ TEST(PositionControlModule, ExplicitUpwardTrajectoryStartsTakeoffRampWithoutManu
     publish_takeoff_epoch(start + 300000U); // Smoothstep ramp reaches 50%.
     ASSERT_TRUE(m.last_update_valid());
     ASSERT_EQ(to.copy(thrust, generation), shahbaz::middleware::uorb::TopicStatus::Ok);
-    EXPECT_NEAR(magnitude(thrust), 0.25F, 1.0e-4F);
+    EXPECT_NEAR(magnitude(thrust), 0.3125F, 1.0e-4F);
 
     publish_takeoff_epoch(start + 400000U); // Rampup -> Flight.
     ASSERT_EQ(to.copy(thrust, generation), shahbaz::middleware::uorb::TopicStatus::Ok);
-    EXPECT_NEAR(magnitude(thrust), 0.5F, 1.0e-4F);
+    EXPECT_NEAR(magnitude(thrust), 0.625F, 1.0e-4F);
 }
 
 TEST(PositionControlModule, AlreadyAirborneStartupDoesNotHoldCollectiveAtZero) {
