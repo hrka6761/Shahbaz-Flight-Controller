@@ -287,7 +287,7 @@ private:
     static void schedule_callback(void* context) noexcept
     {
         auto* self = static_cast<SubscriptionCallbackWorkItem*>(context);
-        self->work_item_.ScheduleNow();
+        (void)self->work_item_.ScheduleNow();
     }
 
     Topic<Message>& topic_;
