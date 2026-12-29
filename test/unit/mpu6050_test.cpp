@@ -204,6 +204,7 @@ TEST(MPU6050, RejectsWrongIdentityWithoutConfiguringAndKeepsNackOutputsInvalid)
     bus.identity = 0x70U;
     MPU6050 wrong_device{bus};
     EXPECT_EQ(wrong_device.init(), Status::WrongIdentity);
+    EXPECT_EQ(wrong_device.error_count(), 1U);
     EXPECT_EQ(bus.write_count, 0U);
 
     bus.identity = 0x68U;
