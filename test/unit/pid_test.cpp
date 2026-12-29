@@ -171,6 +171,7 @@ TEST(RateControl, HonorsDirectionalAllocatorSaturationAndLandedReset)
 TEST(RateControl, LocalTorqueClampPreventsWindupAndAllowsUnwinding)
 {
     shahbaz::pid::RateConfig config{};
+    config.kp = {0.1F, 0.0F, 0.0F};
     config.ki = {1.0F, 0.0F, 0.0F};
     config.max_rate_error = 10.0F;
     config.max_torque = 0.2F;
@@ -180,12 +181,12 @@ TEST(RateControl, LocalTorqueClampPreventsWindupAndAllowsUnwinding)
     (void)rate.update({1.0F, 0.0F, 0.0F}, {}, {}, 0.1F, false);
     const auto saturated = rate.update({1.0F, 0.0F, 0.0F}, {}, {}, 0.1F, false);
 
-    EXPECT_NEAR(rate.integral().x, 0.18F, 1.0e-6F);
-    EXPECT_NEAR(saturated.x, 0.18F, 1.0e-6F);
+    EXPECT_NEAR(rate.integral().x, 0.09F, 1.0e-6F);
+    EXPECT_NEAR(saturated.x, 0.19F, 1.0e-6F);
 
     const auto unwinding = rate.update({-1.0F, 0.0F, 0.0F}, {}, {}, 0.1F, false);
-    EXPECT_NEAR(rate.integral().x, 0.09F, 1.0e-6F);
-    EXPECT_NEAR(unwinding.x, 0.09F, 1.0e-6F);
+    EXPECT_NEAR(rate.integral().x, 0.0F, 1.0e-6F);
+    EXPECT_NEAR(unwinding.x, -0.1F, 1.0e-6F);
 }
 
 TEST(RateControl, RejectsInvalidConfigurationAndInputsWithoutPoisoningState)
