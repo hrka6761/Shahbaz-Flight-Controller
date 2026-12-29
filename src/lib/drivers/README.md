@@ -12,7 +12,7 @@ Axis rotation, bias calibration and sensor-specific scale selection belong to th
 
 ## LED policy
 
-`LedController` drives GPIO10 green solid when a valid `LedControl` requests it and GPIO11 red with a 500 ms on/off phase when a valid request indicates a lost link. Invalid control messages force both outputs off. The update method accepts a monotonic timestamp, so Host tests can drive it deterministically with `FakeClock`.
+`LedController` drives GPIO10 green solid when a valid `LedControl` requests it and GPIO11 red with a 500 ms on/off phase when a valid request indicates a lost link. A red warning takes priority if both green and red are requested together; invalid control messages force both outputs off. The update method accepts a monotonic timestamp, so Host tests can drive it deterministically with `FakeClock`.
 
 ## Verification
 
