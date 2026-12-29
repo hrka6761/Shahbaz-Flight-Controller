@@ -8,7 +8,9 @@
 
 Cancellation while an item is queued removes it. Cancellation while its callback is running also clears its periodic interval, preventing an automatic repeat after the callback returns. A callback may explicitly schedule itself again. A running item occupies one of the 32 capacity slots, so a periodic item always has room for its next entry unless it was explicitly queued by its callback.
 
-The queue exposes its next deadline and a bounded timeout for `TaskNotify::wait()`. If `schedule()` returns `WakeFailed`, the item remains queued; the caller must restore a functioning notification path and schedule the item again to retry the wakeup. Scheduling is task-context only; the ordinary mutex and notification contracts are not ISR-safe.
+The queue exposes its next deadline and a bounded timeout for `TaskNotify::wait()`. If task-context `schedule()` returns `WakeFailed`, the item remains queued; the caller must restore a functioning notification path and schedule the item again to retry the wakeup.
+
+`WorkItem::ScheduleNowFromIsr()` is the only ISR scheduling entry point. It uses a fixed eight-slot atomic pending array plus a per-item atomic flag to coalesce repeated events; it does not take the queue mutex or allocate memory. The queue notifies its runner using `TaskNotify::notify_from_isr()`. The platform default deliberately returns `ResourceError` until a target backend overrides it with a genuinely ISR-safe primitive. If ISR notification fails, the pending item remains in the atomic slots; an already-armed periodic deadline can wake the runner and drain it. Drivers should therefore keep a bounded periodic fallback when they rely on this path. The target must provide lock-free pointer and boolean atomics; compile-time assertions reject a platform where those guarantees are absent. `ScheduleClear()`, detach, runner stop, and item destruction are task-context operations and may only occur after the interrupt source is quiesced.
 
 ## Task runner
 
@@ -24,4 +26,4 @@ Task name, stack size, priority, and core affinity are supplied by the caller. C
 
 ## Verification scope
 
-Host tests cover deterministic deadlines, duplicate scheduling, periodic execution, cancellation during a callback, single-consumer serialization, fixed capacity, manager registration, and the RTOS task-runner wake/stop path using Host fakes. This verifies portable scheduling behavior, not ESP-IDF task timing, target priorities, stack high-water marks, watchdog behavior, or flight readiness.
+Host tests cover deterministic deadlines, duplicate scheduling, periodic execution, cancellation during a callback, single-consumer serialization, fixed capacity, ISR coalescing/notification failure, runner wake/stop, and MPU6050 DRDY delivery using Host fakes. This verifies portable scheduling semantics, not an actual interrupt context, ESP-IDF ISR priority/yield behavior, target task timing, stack high-water marks, watchdog behavior, electrical integrity, or flight readiness.
