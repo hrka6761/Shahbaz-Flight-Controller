@@ -69,6 +69,7 @@ public:
         started_.store(true, std::memory_order_release);
         const WorkQueueStatus status = ScheduleOnInterval(kFallbackIntervalUs);
         if (status != WorkQueueStatus::Ok) {
+            (void)ScheduleClear();
             started_.store(false, std::memory_order_release);
             imu_.set_data_ready_work_item(nullptr);
             return status;
