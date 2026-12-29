@@ -83,7 +83,7 @@ TEST(MavlinkTelemetryEncoder, PreservesPartialImuValidity)
 
     mavlink_message_t message{};
     ASSERT_TRUE(MavlinkTelemetryEncoder::highres_imu(
-        sensor, 1251000U, MavlinkIdentity{}, message));
+        sensor, 3000U, MavlinkIdentity{}, message));
     mavlink_highres_imu_t decoded{};
     mavlink_msg_highres_imu_decode(&message, &decoded);
 
