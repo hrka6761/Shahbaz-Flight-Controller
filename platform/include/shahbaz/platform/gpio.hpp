@@ -22,6 +22,8 @@ public:
     virtual GpioStatus write(std::uint8_t pin, bool high) noexcept = 0;
     virtual GpioStatus read(std::uint8_t pin, bool& high) const noexcept = 0;
     virtual GpioStatus register_isr(std::uint8_t pin, GpioEdge edge, GpioIsr callback, void* context) noexcept = 0;
+    /** @brief Disables and removes a previously registered interrupt callback. */
+    virtual GpioStatus unregister_isr(std::uint8_t pin) noexcept = 0;
 };
 
 } // namespace shahbaz::platform
