@@ -59,6 +59,8 @@ private:
     bool queued_{false};
     bool running_{false};
     bool cancel_after_run_{false};
+    // ISR producer path; accessed atomically without WorkQueue::mutex_.
+    std::atomic<bool> isr_pending_{false};
 };
 
 /**
@@ -67,7 +69,8 @@ private:
  * One consumer may call run_one(); concurrent consumers are rejected. WorkItem
  * lifetime remains the owner's responsibility: an item must not be destroyed
  * while Run() is executing. Scheduling and cancellation may be called from
- * other task-context threads, but this API is not ISR-safe.
+ * other task-context threads. Only ScheduleNowFromIsr() is ISR-safe; clear(),
+ * destruction, and runner lifecycle changes require the interrupt source to be quiesced.
  */
 class WorkQueue final {
 public:
