@@ -126,8 +126,9 @@ public:
         if (interrupt_enabled_) {
             if (device_.write_reg(reg::kIntEnable, 0x00U) != platform::I2cStatus::Ok) {
                 result = Status::BusError;
+            } else {
+                interrupt_enabled_ = false;
             }
-            interrupt_enabled_ = false;
         }
 
         if (isr_registered_ && gpio_ != nullptr) {
