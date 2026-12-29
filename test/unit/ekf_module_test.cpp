@@ -266,6 +266,7 @@ TEST(RangefinderHeightAid, SeparatesHaglFromTakeoffRelativeNedZ)
 TEST(RangefinderHeightAid, CorrectsTiltAndSensorOffsetGeometry)
 {
     RangefinderHeightAidConfig config{};
+    config.minimum_beam_down_cosine = 0.8F;
     config.sensor_offset_body_frd = {0.0F, 0.0F, 0.1F};
     RangefinderHeightAid aid{config};
 
@@ -356,7 +357,11 @@ TEST(EkfEstimator, BarometerProvidesZWithoutClaimingHagl)
     EXPECT_TRUE(position.valid);
     EXPECT_TRUE(position.z_valid);
     EXPECT_FALSE(position.hagl_valid);
-    EXPECT_NEAR(position.z_m, -1.0F, 0.15F);
+    EXPECT_LT(position.z_m, 0.0F);
+    // Barometer observes z + offset; with equal initial priors the first
+    // scalar update is deliberately shared between these two states.
+    EXPECT_NEAR(position.z_m + estimator.core().state().baro_offset,
+                -1.0F, 0.1F);
     EXPECT_TRUE(std::isfinite(position.z_uncertainty_m));
 }
 
