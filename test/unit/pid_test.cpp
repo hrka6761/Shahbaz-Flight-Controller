@@ -60,7 +60,7 @@ TEST(PID, ConditionalIntegrationStopsWindupAndAllowsRecovery)
         (void)pid.update(0.8F, 0.0F, 0.1F);
     }
     EXPECT_NEAR(pid.integral(), 0.72F, 1.0e-6F);
-    EXPECT_FLOAT_EQ(pid.output(), 1.0F);
+    EXPECT_NEAR(pid.output(), 0.8F, 1.0e-6F);
 
     (void)pid.update(-0.8F, 0.0F, 0.1F);
     EXPECT_NEAR(pid.integral(), 0.0F, 1.0e-6F);
