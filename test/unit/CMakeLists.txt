@@ -1,6 +1,8 @@
 shahbaz_configure_googletest()
 
 find_package(Threads REQUIRED)
+find_path(MBEDTLS_INCLUDE_DIR NAMES mbedtls/md.h REQUIRED)
+find_library(MBEDCRYPTO_LIBRARY NAMES mbedcrypto REQUIRED)
 
 shahbaz_add_library(shahbaz_host_platform STATIC
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/host/Hrt.cpp")
@@ -296,7 +298,10 @@ shahbaz_add_unit_test(shahbaz_wifi_link_test
     SOURCES wifi_link_test.cpp)
 target_include_directories(shahbaz_wifi_link_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
-    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include"
+    "${MBEDTLS_INCLUDE_DIR}")
+target_link_libraries(shahbaz_wifi_link_test PRIVATE "${MBEDCRYPTO_LIBRARY}")
 
 shahbaz_add_unit_test(shahbaz_manual_control_test
     SOURCES manual_control_test.cpp)

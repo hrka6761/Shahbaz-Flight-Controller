@@ -1,5 +1,410 @@
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+
 #include <gtest/gtest.h>
+
 #include "shahbaz/modules/wifi_link/WifiLink.hpp"
-namespace{class Auth final:public shahbaz::modules::wifi_link::Authenticator{public:bool verify(std::uint32_t,std::uint32_t,const std::uint8_t*,std::size_t,const std::uint8_t*,std::size_t)const noexcept override{return allow;}bool allow{true};};}
-TEST(WifiLink, EnforcesSingleOwnerAuthenticatedSessionAndReplaySequence){shahbaz::modules::wifi_link::SessionManager sessions;EXPECT_TRUE(sessions.acquire(1,11,true));EXPECT_FALSE(sessions.acquire(2,22,true));Auth auth;shahbaz::modules::wifi_link::ProtocolCodec codec{sessions,auth};const std::uint8_t p[1]{7},tag[16]{};EXPECT_EQ(codec.accept(1,11,1,p,1,tag,16),shahbaz::modules::wifi_link::Status::Ok);EXPECT_EQ(codec.accept(1,11,1,p,1,tag,16),shahbaz::modules::wifi_link::Status::Replay);EXPECT_EQ(codec.accept(2,22,2,p,1,tag,16),shahbaz::modules::wifi_link::Status::NotOwner);auth.allow=false;EXPECT_EQ(codec.accept(1,11,2,p,1,tag,16),shahbaz::modules::wifi_link::Status::Unauthenticated);}
-TEST(WifiLink, HeartbeatRequiresAuthenticationAndRssiCriticalIsOnlyStatus){shahbaz::modules::wifi_link::HeartbeatMonitor h{1000};auto s=h.status(500,1,-80);EXPECT_FALSE(s.connected);h.authenticated_heartbeat(500);s=h.status(900,1,-80);EXPECT_TRUE(s.connected);EXPECT_EQ(s.signal_quality,shahbaz::msg::SignalQuality::Critical);s=h.status(1600,1,-60);EXPECT_FALSE(s.connected);EXPECT_EQ(s.signal_quality,shahbaz::msg::SignalQuality::Good);}
+
+namespace {
+using namespace shahbaz::modules::wifi_link;
+using shahbaz::msg::ManualControlSetpoint;
+using shahbaz::msg::VehicleCommand;
+using shahbaz::msg::VehicleCommandId;
+using shahbaz::platform::WifiStatus;
+using shahbaz::platform::WifiTransport;
+
+class DeterministicRandom final : public shahbaz::platform::RandomSource {
+public:
+    bool fill(std::uint8_t* output, const std::size_t length) noexcept override
+    {
+        if (output == nullptr) return false;
+        for (std::size_t i = 0U; i < length; ++i) {
+            output[i] = next_++;
+        }
+        return true;
+    }
+private:
+    std::uint8_t next_{1U};
+};
+
+class MockWifiTransport final : public WifiTransport {
+public:
+    WifiStatus receive(
+        std::uint8_t* output, const std::size_t capacity,
+        std::size_t& received_length, std::uint32_t) noexcept override
+    {
+        received_length = 0U;
+        if (!connected_) return WifiStatus::Disconnected;
+        if (!has_packet_) return WifiStatus::Timeout;
+        if (packet_length_ > capacity) return WifiStatus::BufferTooSmall;
+        std::memcpy(output, packet_.data(), packet_length_);
+        received_length = packet_length_;
+        has_packet_ = false;
+        return WifiStatus::Ok;
+    }
+
+    WifiStatus send(const std::uint8_t* data, const std::size_t length) noexcept override
+    {
+        if (!connected_) return WifiStatus::Disconnected;
+        if (data == nullptr || length > sent_.size()) return WifiStatus::BufferTooSmall;
+        std::memcpy(sent_.data(), data, length);
+        sent_length_ = length;
+        return WifiStatus::Ok;
+    }
+
+    bool connected() const noexcept override { return connected_; }
+
+    WifiStatus client_rssi(std::int8_t& rssi_dbm) const noexcept override
+    {
+        if (!connected_) return WifiStatus::Disconnected;
+        rssi_dbm = -55;
+        return WifiStatus::Ok;
+    }
+
+    void queue(const std::uint8_t* data, const std::size_t length) noexcept
+    {
+        if (data == nullptr || length > packet_.size()) return;
+        std::memcpy(packet_.data(), data, length);
+        packet_length_ = length;
+        has_packet_ = true;
+    }
+
+    void disconnect() noexcept { connected_ = false; }
+    [[nodiscard]] const std::uint8_t* sent_data() const noexcept { return sent_.data(); }
+    [[nodiscard]] std::size_t sent_length() const noexcept { return sent_length_; }
+
+private:
+    std::array<std::uint8_t, kMaxPacketSize> packet_{};
+    std::array<std::uint8_t, kMaxPacketSize> sent_{};
+    std::size_t packet_length_{0U};
+    std::size_t sent_length_{0U};
+    bool has_packet_{false};
+    bool connected_{true};
+};
+
+class MockPublisher final : public Publisher {
+public:
+    void publish_manual(const ManualControlSetpoint& value) noexcept override
+    {
+        manual = value;
+        manual_count++;
+    }
+    void publish_command(const VehicleCommand& value) noexcept override
+    {
+        command = value;
+        command_count++;
+    }
+    void publish_link(const shahbaz::msg::LinkStatus& value) noexcept override
+    {
+        link = value;
+        link_count++;
+    }
+
+    ManualControlSetpoint manual{};
+    VehicleCommand command{};
+    shahbaz::msg::LinkStatus link{};
+    std::uint32_t manual_count{0U};
+    std::uint32_t command_count{0U};
+    std::uint32_t link_count{0U};
+};
+
+struct SessionFixture final {
+    AuthChallenge challenge{};
+    AuthResponse response{};
+    std::array<std::uint8_t, kSha256Size> pairing_key{};
+    std::array<std::uint8_t, kSha256Size> session_key{};
+    std::array<std::uint8_t, kSha256Size> server_proof{};
+    bool valid{false};
+
+    SessionFixture()
+    {
+        constexpr std::array<std::uint8_t, 6U> device{{1U,2U,3U,4U,5U,6U}};
+        constexpr std::uint8_t passphrase[] = "flight-controller-wifi";
+        if (!PairingKey::derive_from_wifi_passphrase(
+                passphrase, sizeof(passphrase) - 1U, device, pairing_key)) return;
+        DeterministicRandom random;
+        if (!SessionHandshake::create_challenge(random, device, challenge)) return;
+        response.client_id = 42U;
+        for (std::size_t i = 0U; i < response.client_nonce.size(); ++i) {
+            response.client_nonce[i] = static_cast<std::uint8_t>(0xA0U + i);
+        }
+        if (!SessionHandshake::build_client_proof(
+                pairing_key, challenge, response.client_id,
+                response.client_nonce, response.client_proof)) return;
+        if (!SessionHandshake::verify_client(
+                pairing_key, challenge, response, session_key, server_proof)) return;
+        valid = SessionHandshake::verify_server(
+            session_key, challenge, response, server_proof);
+    }
+};
+TEST(WifiLinkCrypto, MatchesHmacPbkdf2AndHkdfSha256KnownVectors)
+{
+    std::array<std::uint8_t, 20U> hmac_key{};
+    hmac_key.fill(0x0BU);
+    constexpr std::uint8_t hmac_message[] = "Hi There";
+    constexpr std::array<std::uint8_t, 32U> expected_hmac{{
+        0xB0,0x34,0x4C,0x61,0xD8,0xDB,0x38,0x53,0x5C,0xA8,0xAF,0xCE,0xAF,0x0B,0xF1,0x2B,
+        0x88,0x1D,0xC2,0x00,0xC9,0x83,0x3D,0xA7,0x26,0xE9,0x37,0x6C,0x2E,0x32,0xCF,0xF7
+    }};
+    std::array<std::uint8_t, 32U> output{};
+    ASSERT_TRUE(MbedTlsCrypto::hmac_sha256(
+        hmac_key.data(), hmac_key.size(), hmac_message,
+        sizeof(hmac_message) - 1U, output.data()));
+    EXPECT_EQ(output, expected_hmac);
+
+    constexpr std::uint8_t password[] = "password";
+    constexpr std::uint8_t salt[] = "salt";
+    constexpr std::array<std::uint8_t, 32U> expected_pbkdf2{{
+        0x12,0x0F,0xB6,0xCF,0xFC,0xF8,0xB3,0x2C,0x43,0xE7,0x22,0x52,0x56,0xC4,0xF8,0x37,
+        0xA8,0x65,0x48,0xC9,0x2C,0xCC,0x35,0x48,0x08,0x05,0x98,0x7C,0xB7,0x0B,0xE1,0x7B
+    }};
+    ASSERT_TRUE(MbedTlsCrypto::pbkdf2_sha256(
+        password, sizeof(password) - 1U, salt, sizeof(salt) - 1U,
+        1U, output.data()));
+    EXPECT_EQ(output, expected_pbkdf2);
+
+    std::array<std::uint8_t, 22U> ikm{};
+    ikm.fill(0x0BU);
+    constexpr std::array<std::uint8_t, 13U> hkdf_salt{{
+        0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C
+    }};
+    constexpr std::array<std::uint8_t, 10U> hkdf_info{{
+        0xF0,0xF1,0xF2,0xF3,0xF4,0xF5,0xF6,0xF7,0xF8,0xF9
+    }};
+    constexpr std::array<std::uint8_t, 32U> expected_hkdf{{
+        0x3C,0xB2,0x5F,0x25,0xFA,0xAC,0xD5,0x7A,0x90,0x43,0x4F,0x64,0xD0,0x36,0x2F,0x2A,
+        0x2D,0x2D,0x0A,0x90,0xCF,0x1A,0x5A,0x4C,0x5D,0xB0,0x2D,0x56,0xEC,0xC4,0xC5,0xBF
+    }};
+    ASSERT_TRUE(MbedTlsCrypto::hkdf_sha256(
+        ikm.data(), ikm.size(), hkdf_salt.data(), hkdf_salt.size(),
+        hkdf_info.data(), hkdf_info.size(), output.data()));
+    EXPECT_EQ(output, expected_hkdf);
+}
+
+TEST(WifiLinkHandshake, ReusesWifiPassphraseAndAuthenticatesBothTranscriptSides)
+{
+    SessionFixture fixture;
+    ASSERT_TRUE(fixture.valid);
+    EXPECT_NE(fixture.challenge.session_id, 0U);
+
+    auto bad_response = fixture.response;
+    bad_response.client_proof[0] ^= 0x80U;
+    std::array<std::uint8_t, kSha256Size> rejected_key{};
+    std::array<std::uint8_t, kSha256Size> rejected_proof{};
+    EXPECT_FALSE(SessionHandshake::verify_client(
+        fixture.pairing_key, fixture.challenge, bad_response,
+        rejected_key, rejected_proof));
+
+    std::array<std::uint8_t, kSha256Size> wrong_device_key{};
+    auto wrong_device = fixture.challenge.device_id;
+    wrong_device[0] ^= 1U;
+    constexpr std::uint8_t passphrase[] = "flight-controller-wifi";
+    ASSERT_TRUE(PairingKey::derive_from_wifi_passphrase(
+        passphrase, sizeof(passphrase) - 1U, wrong_device, wrong_device_key));
+    EXPECT_NE(wrong_device_key, fixture.pairing_key);
+
+    constexpr std::uint8_t short_password[] = "short";
+    EXPECT_FALSE(PairingKey::derive_from_wifi_passphrase(
+        short_password, sizeof(short_password) - 1U,
+        fixture.challenge.device_id, wrong_device_key));
+}
+
+TEST(WifiLinkSession, EnforcesSingleOwnerAndWrapSafeReplayProtection)
+{
+    SessionFixture fixture;
+    ASSERT_TRUE(fixture.valid);
+    SessionManager sessions;
+    HmacAuthenticator authenticator(fixture.session_key);
+    ASSERT_TRUE(sessions.acquire(
+        fixture.response.client_id, fixture.challenge.session_id, true));
+    EXPECT_FALSE(sessions.acquire(43U, fixture.challenge.session_id, true));
+    EXPECT_FALSE(sessions.acquire(
+        fixture.response.client_id, fixture.challenge.session_id + 1U, true));
+
+    ProtocolCodec sender(sessions, authenticator);
+    ProtocolCodec receiver(sessions, authenticator);
+    std::array<std::uint8_t, kMaxPacketSize> wire{};
+    std::size_t wire_length = 0U;
+    ASSERT_TRUE(sender.encode(
+        42U, fixture.challenge.session_id, 0xFFFFFFFEU,
+        PacketType::Heartbeat, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    Packet packet{};
+    EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::Ok);
+    EXPECT_EQ(packet.type, PacketType::Heartbeat);
+
+    ASSERT_TRUE(sender.encode(
+        42U, fixture.challenge.session_id, 1U,
+        PacketType::Heartbeat, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::Ok);
+    EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::Replay);
+
+    ASSERT_TRUE(sender.encode(
+        42U, fixture.challenge.session_id, 2U,
+        PacketType::Heartbeat, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    wire[4U] ^= 1U; // Tamper with the authenticated client ID.
+    EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::NotOwner);
+    wire[4U] ^= 1U;
+    wire[wire_length - 1U] ^= 1U; // Tamper with the HMAC tag.
+    EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::Unauthenticated);
+}
+
+TEST(WifiLinkPayloads, ValidateManualControlAndVehicleCommands)
+{
+    ManualControlPayload manual{-1.0F, 0.25F, 1.0F, 0.75F};
+    std::array<std::uint8_t, ManualControlCodec::kPayloadSize> manual_bytes{};
+    ASSERT_TRUE(ManualControlCodec::encode(manual, manual_bytes.data()));
+    ManualControlSetpoint decoded_manual{};
+    ASSERT_TRUE(ManualControlCodec::decode(
+        manual_bytes.data(), manual_bytes.size(), 1234U, 9U, decoded_manual));
+    EXPECT_NEAR(decoded_manual.roll, -1.0F, 0.0001F);
+    EXPECT_NEAR(decoded_manual.pitch, 0.25F, 0.0001F);
+    EXPECT_NEAR(decoded_manual.yaw, 1.0F, 0.0001F);
+    EXPECT_NEAR(decoded_manual.throttle, 0.75F, 0.0001F);
+    EXPECT_EQ(decoded_manual.seq, 9U);
+    EXPECT_FALSE(ManualControlCodec::encode(
+        ManualControlPayload{0.0F, 0.0F, 0.0F, 1.1F}, manual_bytes.data()));
+
+    VehicleCommand command{};
+    command.command = VehicleCommandId::Takeoff;
+    command.source_client_id = 42U;
+    command.sequence = 12U;
+    command.valid = true;
+    for (float& parameter : command.param) parameter = 0.0F;
+    command.param[0] = 1.25F;
+    std::array<std::uint8_t, VehicleCommandCodec::kPayloadSize> command_bytes{};
+    ASSERT_TRUE(VehicleCommandCodec::encode(command, command_bytes.data()));
+    VehicleCommand decoded_command{};
+    ASSERT_TRUE(VehicleCommandCodec::decode(
+        command_bytes.data(), command_bytes.size(), 1234U, 42U, 12U,
+        decoded_command));
+    EXPECT_EQ(decoded_command.command, VehicleCommandId::Takeoff);
+    EXPECT_EQ(decoded_command.source_client_id, 42U);
+    EXPECT_FLOAT_EQ(decoded_command.param[0], 1.25F);
+}
+
+TEST(WifiLinkTelemetry, CarriesExplicitValidityFlagsAndRejectsNonFiniteValidData)
+{
+    TelemetrySnapshot telemetry{};
+    telemetry.timestamp_us = 987654U;
+    telemetry.altitude_m = 12.345F;
+    telemetry.flight_time_s = 42U;
+    telemetry.rssi_dbm = -58;
+    telemetry.signal_quality = shahbaz::msg::SignalQuality::Good;
+    telemetry.accel_m_s2 = {{0.1F, 0.2F, 9.8F}};
+    telemetry.gyro_rad_s = {{0.01F, 0.02F, 0.03F}};
+    telemetry.baro_altitude_m = 12.30F;
+    telemetry.distance_m = 2.5F;
+    telemetry.temperature_c = 24.5F;
+    telemetry.humidity_percent = 48.0F;
+    telemetry.altitude_valid = true;
+    telemetry.flight_time_valid = true;
+    telemetry.link_valid = true;
+    telemetry.accel_valid = true;
+    telemetry.gyro_valid = true;
+    telemetry.barometer_valid = true;
+    telemetry.distance_valid = true;
+    telemetry.sht30_valid = true;
+
+    std::array<std::uint8_t, TelemetryCodec::kWireSize> wire{};
+    ASSERT_TRUE(TelemetryCodec::encode(telemetry, wire.data(), wire.size()));
+    EXPECT_EQ(TelemetryCodec::validity_flags(wire.data(), wire.size()), 0x00FFU);
+    EXPECT_EQ(wire[0], static_cast<std::uint8_t>('T'));
+    EXPECT_EQ(wire[1], static_cast<std::uint8_t>('L'));
+
+    telemetry.accel_m_s2[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(TelemetryCodec::encode(telemetry, wire.data(), wire.size()));
+    telemetry.accel_valid = false;
+    EXPECT_TRUE(TelemetryCodec::encode(telemetry, wire.data(), wire.size()));
+    EXPECT_EQ(TelemetryCodec::validity_flags(wire.data(), wire.size()), 0x00F7U);
+}
+
+TEST(WifiLinkEndpoint, MockTransportPublishesOnlyAuthenticatedHeartbeatAndCommands)
+{
+    SessionFixture fixture;
+    SessionManager sessions;
+    ASSERT_TRUE(sessions.acquire(
+        fixture.response.client_id, fixture.challenge.session_id, true));
+    HmacAuthenticator authenticator(fixture.session_key);
+    ProtocolCodec sender(sessions, authenticator);
+    ProtocolCodec receiver(sessions, authenticator);
+    HeartbeatMonitor heartbeat(100000U);
+    MockWifiTransport transport;
+    MockPublisher publisher;
+    WifiLinkEndpoint endpoint(transport, receiver, heartbeat, publisher);
+
+    std::array<std::uint8_t, kMaxPacketSize> wire{};
+    std::size_t wire_length = 0U;
+    ASSERT_TRUE(sender.encode(
+        42U, fixture.challenge.session_id, 1U,
+        PacketType::Heartbeat, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(endpoint.poll(1000U), Status::Ok);
+    ASSERT_EQ(publisher.link_count, 1U);
+    EXPECT_TRUE(publisher.link.connected);
+    EXPECT_EQ(publisher.link.active_client_id, 42U);
+    EXPECT_EQ(publisher.link.signal_quality, shahbaz::msg::SignalQuality::Good);
+
+    ManualControlPayload manual{0.1F, -0.2F, 0.3F, 0.6F};
+    std::array<std::uint8_t, ManualControlCodec::kPayloadSize> payload{};
+    ASSERT_TRUE(ManualControlCodec::encode(manual, payload.data()));
+    ASSERT_TRUE(sender.encode(
+        42U, fixture.challenge.session_id, 2U,
+        PacketType::ManualControl, payload.data(), payload.size(),
+        wire.data(), wire.size(), wire_length));
+    transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(endpoint.poll(2000U), Status::Ok);
+    ASSERT_EQ(publisher.manual_count, 1U);
+    EXPECT_NEAR(publisher.manual.throttle, 0.6F, 0.0001F);
+
+    VehicleCommand command{};
+    command.command = VehicleCommandId::Arm;
+    command.valid = true;
+    for (float& parameter : command.param) parameter = 0.0F;
+    std::array<std::uint8_t, VehicleCommandCodec::kPayloadSize> command_payload{};
+    ASSERT_TRUE(VehicleCommandCodec::encode(command, command_payload.data()));
+    ASSERT_TRUE(sender.encode(
+        42U, fixture.challenge.session_id, 3U,
+        PacketType::VehicleCommand, command_payload.data(), command_payload.size(),
+        wire.data(), wire.size(), wire_length));
+    transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(endpoint.poll(3000U), Status::Ok);
+    ASSERT_EQ(publisher.command_count, 1U);
+    EXPECT_EQ(publisher.command.source_client_id, 42U);
+
+    TelemetrySnapshot telemetry{};
+    telemetry.timestamp_us = 4000U;
+    telemetry.altitude_valid = true;
+    telemetry.altitude_m = 1.0F;
+    EXPECT_EQ(endpoint.send_telemetry(
+        42U, fixture.challenge.session_id, 4U, telemetry), Status::Ok);
+    EXPECT_GT(transport.sent_length(), 0U);
+
+    transport.disconnect();
+    EXPECT_EQ(endpoint.poll(5000U), Status::Disconnected);
+    EXPECT_FALSE(publisher.link.connected);
+    EXPECT_EQ(publisher.link.active_client_id, 0U);
+}
+
+TEST(WifiLinkHeartbeat, ExpiresAndClassifiesRssi)
+{
+    HeartbeatMonitor monitor(100000U);
+    monitor.authenticated_heartbeat(1000U, 42U);
+    EXPECT_TRUE(monitor.fresh(50000U));
+    auto link = monitor.status(50000U, -55);
+    EXPECT_TRUE(link.connected);
+    EXPECT_EQ(link.signal_quality, shahbaz::msg::SignalQuality::Good);
+
+    link = monitor.status(200000U, -80);
+    EXPECT_FALSE(link.connected);
+    EXPECT_EQ(link.active_client_id, 0U);
+    EXPECT_EQ(link.signal_quality, shahbaz::msg::SignalQuality::Critical);
+    EXPECT_EQ(classify_rssi(-68), RssiClass::Weak);
+}
+} // namespace
