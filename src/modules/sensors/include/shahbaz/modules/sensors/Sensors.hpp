@@ -255,10 +255,12 @@ private:
 struct VehicleIMUConfig final {
     std::uint64_t max_sample_age_us{250000U};
     std::uint64_t max_integration_interval_us{10000U};
+    std::uint64_t publish_interval_us{4000U}; // 250 Hz from a 1 kHz input stream.
 
     [[nodiscard]] bool valid() const noexcept
     {
-        return max_sample_age_us > 0U && max_integration_interval_us > 0U;
+        return max_sample_age_us > 0U && max_integration_interval_us > 0U &&
+               publish_interval_us > 0U;
     }
 };
 
@@ -353,16 +355,94 @@ public:
         return true;
     }
 
+    /**
+     * @brief Processes each high-rate sample and publishes an accumulated control-rate sample.
+     *
+     * With the default configuration, 1 kHz inputs are integrated individually
+     * and emitted as one 4 ms SensorCombined message (approximately 250 Hz).
+     * On an invalid input an invalid message is published immediately and both
+     * integration windows are reset. The optional flag reports whether this
+     * call actually published a control-rate message.
+     */
     [[nodiscard]] bool process_and_publish(
         const msg::SensorAccel& accel,
         const msg::SensorGyro& gyro,
         const std::uint64_t now_us,
         middleware::uorb::Topic<msg::SensorCombined>& topic,
-        msg::SensorCombined& output) noexcept
+        msg::SensorCombined& output,
+        bool* const published = nullptr) noexcept
     {
-        const bool valid = process(accel, gyro, now_us, output);
+        if (published != nullptr) {
+            *published = false;
+        }
+
+        const bool input_valid = process(accel, gyro, now_us, output);
+        if (!input_valid) {
+            reset();
+            output.timestamp = now_us;
+            output.timestamp_sample = accel.timestamp_sample;
+            (void)topic.publish(output);
+            return false;
+        }
+
+        if (!publish_window_started_) {
+            publish_window_started_ = true;
+            publish_window_start_sample_us_ = accel.timestamp_sample;
+            accumulated_delta_angle_ = {};
+            accumulated_delta_velocity_ = {};
+            accumulated_dt_s_ = 0.0F;
+            if (published != nullptr) {
+                *published = false;
+            }
+            return true;
+        }
+
+        accumulated_delta_angle_ += math::Vector3f{
+            output.delta_angle_rad[0U],
+            output.delta_angle_rad[1U],
+            output.delta_angle_rad[2U]};
+        accumulated_delta_velocity_ += math::Vector3f{
+            output.delta_velocity_m_s[0U],
+            output.delta_velocity_m_s[1U],
+            output.delta_velocity_m_s[2U]};
+        accumulated_dt_s_ += output.gyro_integral_dt_s;
+
+        if (!accumulated_delta_angle_.is_finite() ||
+            !accumulated_delta_velocity_.is_finite() ||
+            !std::isfinite(accumulated_dt_s_)) {
+            reset();
+            output = msg::SensorCombined{};
+            output.timestamp = now_us;
+            output.timestamp_sample = accel.timestamp_sample;
+            (void)topic.publish(output);
+            return false;
+        }
+
+        const std::uint64_t elapsed_us =
+            accel.timestamp_sample - publish_window_start_sample_us_;
+        if (elapsed_us < config_.publish_interval_us) {
+            return true;
+        }
+
+        output.timestamp_sample = publish_window_start_sample_us_;
+        output.gyro_integral_dt_s = accumulated_dt_s_;
+        output.accel_integral_dt_s = accumulated_dt_s_;
+        output.delta_angle_rad[0U] = accumulated_delta_angle_.x;
+        output.delta_angle_rad[1U] = accumulated_delta_angle_.y;
+        output.delta_angle_rad[2U] = accumulated_delta_angle_.z;
+        output.delta_velocity_m_s[0U] = accumulated_delta_velocity_.x;
+        output.delta_velocity_m_s[1U] = accumulated_delta_velocity_.y;
+        output.delta_velocity_m_s[2U] = accumulated_delta_velocity_.z;
         (void)topic.publish(output);
-        return valid;
+
+        publish_window_start_sample_us_ = accel.timestamp_sample;
+        accumulated_delta_angle_ = {};
+        accumulated_delta_velocity_ = {};
+        accumulated_dt_s_ = 0.0F;
+        if (published != nullptr) {
+            *published = true;
+        }
+        return true;
     }
 
     void reset() noexcept
@@ -371,6 +451,11 @@ public:
         previous_gyro_ = {};
         previous_sample_time_us_ = 0U;
         have_previous_ = false;
+        publish_window_start_sample_us_ = 0U;
+        accumulated_delta_angle_ = {};
+        accumulated_delta_velocity_ = {};
+        accumulated_dt_s_ = 0.0F;
+        publish_window_started_ = false;
     }
 
 private:
@@ -392,6 +477,11 @@ private:
     math::Vector3f previous_gyro_{};
     std::uint64_t previous_sample_time_us_{0U};
     bool have_previous_{false};
+    std::uint64_t publish_window_start_sample_us_{0U};
+    math::Vector3f accumulated_delta_angle_{};
+    math::Vector3f accumulated_delta_velocity_{};
+    float accumulated_dt_s_{0.0F};
+    bool publish_window_started_{false};
 };
 
 /**

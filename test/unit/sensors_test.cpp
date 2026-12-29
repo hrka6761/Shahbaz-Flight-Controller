@@ -305,10 +305,38 @@ TEST(SensorPipeline, PublishesCombinedImuAndAirDataThroughTypedUorbTopics)
     auto accel = make_accel(1000000U, 0.0F, 0.0F, 9.8F);
     auto gyro = make_gyro(1000000U, 0.0F, 0.0F, 0.0F);
     shahbaz::msg::SensorCombined combined{};
-    ASSERT_TRUE(imu.process_and_publish(accel, gyro, 1000100U, combined_topic, combined));
+    bool published = true;
+    ASSERT_TRUE(imu.process_and_publish(
+        accel, gyro, 1000100U, combined_topic, combined, &published));
+    EXPECT_FALSE(published);
     shahbaz::msg::SensorCombined combined_copy{};
-    EXPECT_TRUE(combined_sub.update(combined_copy));
+    EXPECT_FALSE(combined_sub.update(combined_copy));
+
+    // Four 1 ms integration intervals are combined into one 4 ms output.
+    for (std::uint64_t sample_time = 1001000U;
+         sample_time <= 1005000U;
+         sample_time += 1000U) {
+        accel = make_accel(sample_time, 0.0F, 0.0F, 9.8F);
+        gyro = make_gyro(sample_time, 0.0F, 0.0F, 1.0F);
+        ASSERT_TRUE(imu.process_and_publish(
+            accel, gyro, sample_time + 100U, combined_topic, combined, &published));
+        EXPECT_EQ(published, sample_time == 1005000U);
+    }
+    ASSERT_TRUE(combined_sub.update(combined_copy));
     EXPECT_TRUE(combined_copy.valid);
+    EXPECT_EQ(combined_copy.timestamp_sample, 1001000U);
+    EXPECT_NEAR(combined_copy.gyro_integral_dt_s, 0.004F, 1.0e-7F);
+    EXPECT_NEAR(combined_copy.delta_angle_rad[2U], 0.004F, 1.0e-6F);
+    EXPECT_NEAR(combined_copy.delta_velocity_m_s[2U], 0.0392F, 1.0e-5F);
+    EXPECT_FALSE(combined_sub.update(combined_copy));
+
+    // A bad sample is published immediately as invalid and restarts the baseline.
+    accel = make_accel(1006000U, 0.0F, 0.0F, 9.8F);
+    gyro = make_gyro(1007000U, 0.0F, 0.0F, 1.0F);
+    EXPECT_FALSE(imu.process_and_publish(
+        accel, gyro, 1007100U, combined_topic, combined, &published));
+    EXPECT_TRUE(combined_sub.update(combined_copy));
+    EXPECT_FALSE(combined_copy.valid);
 
     VehicleAirData air{};
     ASSERT_TRUE(air.set_ground_reference(101325.0F));
