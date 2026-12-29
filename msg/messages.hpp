@@ -58,6 +58,7 @@ struct SensorAccel final {
     std::uint64_t timestamp_sample{0U};          ///< Sensor sample time, monotonic microseconds.
     float xyz_m_s2[3U]{kInvalidFloat, kInvalidFloat, kInvalidFloat}; ///< FRD acceleration, m/s^2.
     bool valid{false}; ///< False until the payload has been validated.
+    bool clipping{false}; ///< True if any raw accelerometer axis reached INT16_MIN or INT16_MAX.
 };
 
 /** @brief Raw gyroscope sample; angular rate is rad/s in body FRD coordinates. */
@@ -66,6 +67,7 @@ struct SensorGyro final {
     std::uint64_t timestamp_sample{0U}; ///< Monotonic originating sample time, microseconds.
     float xyz_rad_s[3U]{kInvalidFloat, kInvalidFloat, kInvalidFloat}; ///< FRD angular rate, rad/s.
     bool valid{false}; ///< False until the payload has been validated.
+    bool clipping{false}; ///< True if any raw gyroscope axis reached INT16_MIN or INT16_MAX.
 };
 
 /** @brief Barometer measurement and relative altitude estimate. */
