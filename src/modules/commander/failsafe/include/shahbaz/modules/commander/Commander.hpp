@@ -52,7 +52,7 @@ public:
     }
     bool request_auto_land(bool explicit_request) noexcept { if (!explicit_request || !armed_.armed) return false; status_.nav_state=msg::NavState::Landing; return true; }
     bool request_auto_takeoff(bool explicit_request) noexcept { if (!explicit_request || !armed_.armed || status_.failsafe) return false; status_.nav_state=msg::NavState::Manual; return true; }
-    void disarm(std::uint64_t now) noexcept { armed_.armed=false; armed_.valid=true; armed_.timestamp=now; status_.arming_state=msg::ArmingState::Disarmed; status_.timestamp=now; if (actuator_fault_clear_pending_) { actuator_fault_latched_=false; actuator_fault_clear_pending_=false; armed_.force_failsafe=false; status_.failsafe=false; } }
+    void disarm(std::uint64_t now) noexcept { armed_.armed=false; armed_.valid=true; armed_.timestamp=now; status_.arming_state=msg::ArmingState::Disarmed; status_.timestamp=now; if (actuator_fault_clear_pending_) { actuator_fault_latched_=false; actuator_fault_clear_pending_=false; armed_.force_failsafe=false; status_.failsafe=failsafe_.state()!=FailsafeState::Normal; } }
     /** @brief Latch actuator-path faults delivered by the ActuatorOutputStatus topic. */
     void handle_actuator_output_status(const msg::ActuatorOutputStatus& event) noexcept {
         if (!event.valid) return;
