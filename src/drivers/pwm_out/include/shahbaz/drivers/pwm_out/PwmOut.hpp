@@ -200,7 +200,7 @@ private:
     {
         if (write_all(config_.disarmed_us) != Status::Ok) {
             publish_fault(
-                msg::ActuatorOutputFault::HardwareFailure, kAllChannels, 0U);
+                msg::ActuatorOutputFault::HardwareFailure, kAllChannels, now);
             return Status::HardwareError;
         }
         last_pulses_.fill(config_.disarmed_us);
