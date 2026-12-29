@@ -99,15 +99,15 @@ public:
                 return Status::GpioError;
             }
             isr_registered_ = true;
+
+            if (device_.write_reg(reg::kIntEnable, reg::kDataReadyEnable) !=
+                platform::I2cStatus::Ok) {
+                rollback_isr_registration();
+                return Status::BusError;
+            }
+            interrupt_enabled_ = true;
         }
 
-        if (device_.write_reg(reg::kIntEnable, reg::kDataReadyEnable) !=
-            platform::I2cStatus::Ok) {
-            rollback_isr_registration();
-            return Status::BusError;
-        }
-
-        interrupt_enabled_ = true;
         initialized_ = true;
         return Status::Ok;
     }
