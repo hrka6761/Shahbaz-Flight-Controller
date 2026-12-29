@@ -180,12 +180,17 @@ public:
             return;
         }
 
-        if (new_position && have_previous_position_sample_ &&
-            position_sample_.timestamp_sample <= previous_position_sample_us_) {
-            reset();
-            publish_invalid(now);
-            schedule_next();
-            return;
+        if (new_position && have_previous_position_sample_) {
+            if (position_sample_.timestamp_sample == previous_position_sample_us_) {
+                // A republished snapshot is not a new control epoch. Keep the
+                // current controller state and let the periodic freshness gate run.
+                new_position = false;
+            } else if (position_sample_.timestamp_sample < previous_position_sample_us_) {
+                reset();
+                publish_invalid(now);
+                schedule_next();
+                return;
+            }
         }
 
         if (new_position) {
