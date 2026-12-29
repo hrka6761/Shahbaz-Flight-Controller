@@ -52,7 +52,7 @@ public:
     }
     bool request_auto_land(bool explicit_request) noexcept { if (!explicit_request || !armed_.armed) return false; status_.nav_state=msg::NavState::Landing; return true; }
     bool request_auto_takeoff(bool explicit_request) noexcept { if (!explicit_request || !armed_.armed || status_.failsafe) return false; status_.nav_state=msg::NavState::Manual; return true; }
-    void disarm(std::uint64_t now) noexcept { armed_.armed=false; armed_.valid=true; armed_.timestamp=now; status_.arming_state=msg::ArmingState::Disarmed; status_.timestamp=now; }
+    void disarm(std::uint64_t now) noexcept { armed_.armed=false; armed_.valid=true; armed_.timestamp=now; status_.arming_state=msg::ArmingState::Disarmed; status_.timestamp=now; if (actuator_fault_clear_pending_) { actuator_fault_latched_=false; actuator_fault_clear_pending_=false; armed_.force_failsafe=false; status_.failsafe=false; } }
     /** @brief Latch actuator-path faults delivered by the ActuatorOutputStatus topic. */
     void handle_actuator_output_status(const msg::ActuatorOutputStatus& event) noexcept {
         if (!event.valid) return;
@@ -63,9 +63,14 @@ public:
             status_.timestamp = event.timestamp;
             status_.timestamp_sample = event.timestamp_sample;
             status_.valid = true;
-        } else if (!armed_.armed) {
-            actuator_fault_latched_ = false;
-            armed_.force_failsafe = false;
+        } else {
+            actuator_fault_clear_pending_ = true;
+            if (!armed_.armed) {
+                actuator_fault_latched_ = false;
+                actuator_fault_clear_pending_ = false;
+                armed_.force_failsafe = false;
+                status_.failsafe = false;
+            }
         }
     }
     void tick(const FailsafeInput& i) noexcept {
@@ -78,6 +83,6 @@ public:
     [[nodiscard]] const msg::VehicleStatus& status() const noexcept{return status_;}
     [[nodiscard]] const msg::ActuatorArmed& armed() const noexcept{return armed_;}
     [[nodiscard]] FailsafeState failsafe_state() const noexcept{return failsafe_.state();}
-private: msg::VehicleStatus status_{};msg::ActuatorArmed armed_{};FailsafeMachine failsafe_{};std::uint64_t flight_start_{0};bool flying_{false};bool actuator_fault_latched_{false};
+private: msg::VehicleStatus status_{};msg::ActuatorArmed armed_{};FailsafeMachine failsafe_{};std::uint64_t flight_start_{0};bool flying_{false};bool actuator_fault_latched_{false};bool actuator_fault_clear_pending_{false};
 };
 } // namespace shahbaz::modules::commander

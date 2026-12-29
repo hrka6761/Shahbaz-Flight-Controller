@@ -90,6 +90,6 @@ TEST(Commander, ActuatorOutputFaultIsLatchedAndRequestsFailsafe)
     commander.handle_actuator_output_status(fault);
     EXPECT_TRUE(commander.status().failsafe);
     commander.disarm(40U);
-    commander.handle_actuator_output_status(fault);
     EXPECT_FALSE(commander.armed().force_failsafe);
+    EXPECT_FALSE(commander.status().failsafe);
 }
