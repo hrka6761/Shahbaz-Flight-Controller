@@ -420,10 +420,12 @@ TEST(RateControlModule, DisarmedOrDisabledRateLoopResetsAndPublishesInvalidTorqu
     Topic<VehicleTorqueSetpoint> torque_topic{
         shahbaz::msg::TopicId::VehicleTorqueSetpoint, topic_data_mutex, topic_callback_mutex};
 
+    FaultRecorder fault{};
     RateControlModule module{
         queue, &fake_now, &clock,
         imu_topic, setpoint_topic, allocation_topic, land_topic,
-        armed_topic, control_mode_topic, torque_topic};
+        armed_topic, control_mode_topic, torque_topic,
+        RateControlModule::RuntimeConfig{}, &record_fault, &fault};
     ASSERT_TRUE(module.ready());
     ASSERT_EQ(module.start(), WorkQueueStatus::Ok);
     ASSERT_TRUE(queue.run_one(clock.now()));
@@ -598,10 +600,12 @@ TEST(RateControlModule, CallbackRegistrationFailureIsReportedByReady)
                   shahbaz::middleware::uorb::TopicStatus::Ok);
     }
 
+    FaultRecorder fault{};
     RateControlModule module{
         queue, &fake_now, &clock,
         imu_topic, setpoint_topic, allocation_topic, land_topic,
-        armed_topic, control_mode_topic, torque_topic};
+        armed_topic, control_mode_topic, torque_topic,
+        RateControlModule::RuntimeConfig{}, &record_fault, &fault};
     EXPECT_FALSE(module.ready());
     EXPECT_EQ(module.start(), WorkQueueStatus::InvalidArgument);
 }

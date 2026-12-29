@@ -267,29 +267,10 @@ public:
         middleware::uorb::Topic<msg::VehicleLandDetected>& land_topic,
         middleware::uorb::Topic<msg::ActuatorArmed>& armed_topic,
         middleware::uorb::Topic<msg::VehicleControlMode>& control_mode_topic,
-        middleware::uorb::Topic<msg::VehicleTorqueSetpoint>& torque_topic) noexcept
-        : RateControlModule(
-              rate_control_queue, clock_now, clock_context,
-              imu_topic, setpoint_topic, allocation_topic, land_topic,
-              armed_topic, control_mode_topic, torque_topic,
-              RuntimeConfig{}, nullptr, nullptr)
-    {
-    }
-
-    RateControlModule(
-        middleware::work_queue::WorkQueue& rate_control_queue,
-        ClockNow clock_now,
-        void* clock_context,
-        middleware::uorb::Topic<msg::SensorCombined>& imu_topic,
-        middleware::uorb::Topic<msg::VehicleRatesSetpoint>& setpoint_topic,
-        middleware::uorb::Topic<msg::ControlAllocatorStatus>& allocation_topic,
-        middleware::uorb::Topic<msg::VehicleLandDetected>& land_topic,
-        middleware::uorb::Topic<msg::ActuatorArmed>& armed_topic,
-        middleware::uorb::Topic<msg::VehicleControlMode>& control_mode_topic,
         middleware::uorb::Topic<msg::VehicleTorqueSetpoint>& torque_topic,
         const RuntimeConfig& config,
-        FaultReporter fault_reporter = nullptr,
-        void* fault_context = nullptr) noexcept
+        FaultReporter fault_reporter,
+        void* fault_context) noexcept
         : WorkItem(rate_control_queue, clock_now, clock_context),
           clock_now_(clock_now),
           clock_context_(clock_context),
@@ -324,7 +305,8 @@ public:
 
     [[nodiscard]] bool ready() const noexcept
     {
-        return clock_now_ != nullptr && config_.valid() && core_.valid_config() &&
+        return clock_now_ != nullptr && fault_reporter_ != nullptr &&
+               config_.valid() && core_.valid_config() &&
                imu_callback_.status() == middleware::uorb::TopicStatus::Ok &&
                setpoint_callback_.status() == middleware::uorb::TopicStatus::Ok &&
                allocation_callback_.status() == middleware::uorb::TopicStatus::Ok &&
