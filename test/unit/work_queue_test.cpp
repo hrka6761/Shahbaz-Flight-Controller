@@ -443,3 +443,74 @@ TEST(ModuleBase, EnforcesLifecycleAndAllowsRetryAfterStartFailure)
     EXPECT_EQ(module.starts, 3U);
     EXPECT_EQ(module.stops, 2U);
 }
+
+
+TEST(WorkQueue, IsrScheduleUsesAtomicPathAndCoalescesRepeatedEvents)
+{
+    shahbaz::test::HostMutex mutex;
+    shahbaz::test::FakeClock clock;
+    WorkQueue queue{mutex};
+    shahbaz::test::HostTaskNotify wakeup;
+    Probe item{queue, clock};
+
+    EXPECT_EQ(item.ScheduleNowFromIsr(), WorkQueueStatus::WakeFailed);
+    EXPECT_EQ(queue.attach_wakeup(wakeup), WorkQueueStatus::Ok);
+
+    EXPECT_EQ(item.ScheduleNowFromIsr(), WorkQueueStatus::Ok);
+    EXPECT_EQ(item.ScheduleNowFromIsr(), WorkQueueStatus::Ok);
+    EXPECT_EQ(wakeup.isr_notification_count(), 2U);
+    EXPECT_FALSE(mutex.is_locked());
+
+    EXPECT_TRUE(queue.run_one(clock.now()));
+    EXPECT_EQ(item.runs, 1U);
+    EXPECT_FALSE(queue.run_one(clock.now()));
+}
+
+TEST(WorkQueue, ClearRemovesPendingIsrSchedule)
+{
+    shahbaz::test::HostMutex mutex;
+    shahbaz::test::FakeClock clock;
+    WorkQueue queue{mutex};
+    shahbaz::test::HostTaskNotify wakeup;
+    Probe item{queue, clock};
+
+    ASSERT_EQ(queue.attach_wakeup(wakeup), WorkQueueStatus::Ok);
+    ASSERT_EQ(item.ScheduleNowFromIsr(), WorkQueueStatus::Ok);
+    EXPECT_EQ(item.ScheduleClear(), WorkQueueStatus::Ok);
+    EXPECT_FALSE(queue.run_one(clock.now()));
+    EXPECT_EQ(item.runs, 0U);
+}
+
+TEST(WorkQueueRunner, WakesForIsrScheduledWork)
+{
+    shahbaz::test::HostMutex mutex;
+    WorkQueue queue{mutex};
+    shahbaz::test::HostTaskNotify wakeup;
+    shahbaz::test::HostBinarySemaphore stopped;
+    shahbaz::middleware::work_queue::WorkQueueRunner runner{
+        queue, wakeup, stopped, &monotonic_now, nullptr};
+    shahbaz::test::HostRtos rtos;
+    const shahbaz::platform::TaskConfig config{"wq-isr-test", 4096U, 2U, -1};
+    shahbaz::platform::TaskHandle handle = nullptr;
+    std::atomic<std::uint32_t> runs{0U};
+    std::mutex wait_mutex;
+    std::condition_variable wait_condition;
+    RunnerProbe item{queue, runs, wait_mutex, wait_condition};
+
+    ASSERT_EQ(runner.start(rtos, config, handle), shahbaz::platform::RtosStatus::Ok);
+    std::thread task([&rtos, handle] {
+        EXPECT_EQ(rtos.run(handle), shahbaz::platform::RtosStatus::Ok);
+    });
+
+    EXPECT_EQ(item.ScheduleNowFromIsr(), WorkQueueStatus::Ok);
+    {
+        std::unique_lock<std::mutex> lock(wait_mutex);
+        EXPECT_TRUE(wait_condition.wait_for(
+            lock, std::chrono::milliseconds(500),
+            [&runs] { return runs.load(std::memory_order_acquire) == 1U; }));
+    }
+
+    EXPECT_EQ(wakeup.isr_notification_count(), 1U);
+    EXPECT_EQ(runner.stop(500000U), shahbaz::platform::RtosStatus::Ok);
+    task.join();
+}
