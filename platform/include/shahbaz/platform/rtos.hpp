@@ -35,6 +35,13 @@ class TaskNotify {
 public:
     virtual ~TaskNotify() = default;
     virtual RtosStatus notify() noexcept = 0;
+    /**
+     * @brief Nonblocking notification from interrupt context.
+     *
+     * The safe default fails closed. A platform backend must override this
+     * with its native ISR-safe primitive before using ISR-driven scheduling.
+     */
+    virtual RtosStatus notify_from_isr() noexcept { return RtosStatus::ResourceError; }
     virtual RtosStatus wait(std::uint32_t timeout_us, std::uint32_t& value) noexcept = 0;
 };
 using TaskEntry = void (*)(void* context);
