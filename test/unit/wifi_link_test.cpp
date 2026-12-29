@@ -432,6 +432,73 @@ TEST(WifiLinkPayloads, ValidateManualControlAndVehicleCommands)
     EXPECT_FLOAT_EQ(decoded_command.param[0], 1.25F);
 }
 
+TEST(WifiLinkTelemetryBuilder, ClearsValidityForExpiredRangeAndSht30WithoutReusingOldValues)
+{
+    constexpr std::uint64_t now_us = 10000000U;
+    shahbaz::msg::VehicleAirData air{};
+    air.timestamp_sample = now_us - 1000U;
+    air.baro_alt_rel_m = 4.25F;
+    air.valid = true;
+
+    shahbaz::msg::SensorCombined imu{};
+    imu.timestamp_sample = now_us - 1000U;
+    imu.valid_flags = 0x03U;
+    imu.valid = true;
+    imu.accel_m_s2[0] = 0.1F;
+    imu.accel_m_s2[1] = -0.2F;
+    imu.accel_m_s2[2] = 9.8F;
+    imu.gyro_rad[0] = 0.01F;
+    imu.gyro_rad[1] = 0.02F;
+    imu.gyro_rad[2] = 0.03F;
+
+    shahbaz::msg::DistanceSensor distance{};
+    distance.timestamp_sample = now_us - 400000U;
+    distance.current_distance_m = 1.2F;
+    distance.min_distance_m = 0.1F;
+    distance.max_distance_m = 2.0F;
+    distance.signal_quality = 80U;
+    distance.range_status = 0U;
+    distance.valid = true;
+
+    shahbaz::msg::SensorHygrometer hygrometer{};
+    hygrometer.timestamp_sample = now_us - 2500000U;
+    hygrometer.temperature_c = 24.0F;
+    hygrometer.humidity_rh = 45.0F;
+    hygrometer.valid = true;
+
+    shahbaz::msg::LinkStatus link{};
+    link.timestamp_sample = now_us - 1000U;
+    link.rssi_dbm = -82;
+    link.signal_quality = shahbaz::msg::SignalQuality::Critical;
+    link.connected = true;
+    link.heartbeat_valid = true;
+    link.valid = true;
+
+    const auto telemetry = TelemetrySnapshotBuilder::build(
+        now_us, 37U, true, air, imu, distance, hygrometer, link);
+    EXPECT_TRUE(telemetry.altitude_valid);
+    EXPECT_TRUE(telemetry.barometer_valid);
+    EXPECT_TRUE(telemetry.accel_valid);
+    EXPECT_TRUE(telemetry.gyro_valid);
+    EXPECT_FALSE(telemetry.distance_valid);
+    EXPECT_FALSE(telemetry.sht30_valid);
+    EXPECT_TRUE(telemetry.link_valid);
+    EXPECT_EQ(telemetry.signal_quality, shahbaz::msg::SignalQuality::Critical);
+    EXPECT_EQ(telemetry.flight_time_s, 37U);
+    EXPECT_FLOAT_EQ(telemetry.altitude_m, 4.25F);
+
+    distance.timestamp_sample = now_us - 1000U;
+    const auto fresh_distance = TelemetrySnapshotBuilder::build(
+        now_us, 37U, true, air, imu, distance, hygrometer, link);
+    EXPECT_TRUE(fresh_distance.distance_valid);
+    EXPECT_FALSE(fresh_distance.sht30_valid);
+
+    link.timestamp_sample = now_us - 4000000U;
+    const auto stale_link = TelemetrySnapshotBuilder::build(
+        now_us, 37U, true, air, imu, distance, hygrometer, link);
+    EXPECT_FALSE(stale_link.link_valid);
+}
+
 TEST(WifiLinkTelemetry, CarriesExplicitValidityFlagsAndRejectsOutOfRangeValues)
 {
     TelemetrySnapshot telemetry{};

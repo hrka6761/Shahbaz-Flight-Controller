@@ -98,6 +98,17 @@ Commander communication-loss transition. RSSI thresholds default to GOOD at
 values only and require field logging to validate. CRITICAL RSSI is a warning
 classification only and never creates a LAND command.
 
+## Fresh telemetry snapshot construction
+
+`TelemetrySnapshotBuilder` reads only the current message samples and checks
+each sample's FC-monotonic `timestamp_sample` against a configurable maximum
+age before setting its validity bit. Defaults are 250 ms for barometer altitude,
+100 ms for IMU, 250 ms for VL53L0X range, 2 s for SHT30 and 3 s for the
+authenticated link. Missing, stale, invalid, out-of-range or non-finite data
+is emitted as zero with the corresponding validity flag clear; the builder is
+stateless and never reuses a previous sample. RSSI `CRITICAL` remains a valid
+link warning state when the authenticated heartbeat itself is fresh.
+
 ## Payloads
 
 - **ManualControl (8 bytes):** roll, pitch and yaw as signed Q15 big-endian

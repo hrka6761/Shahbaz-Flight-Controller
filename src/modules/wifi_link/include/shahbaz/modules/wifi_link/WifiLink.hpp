@@ -971,6 +971,116 @@ struct TelemetrySnapshot final {
     bool sht30_valid{false};
 };
 
+/** @brief Age limits for telemetry fields; all timestamps are FC monotonic microseconds. */
+struct TelemetryFreshness final {
+    std::uint64_t altitude_max_age_us{250000U};
+    std::uint64_t imu_max_age_us{100000U};
+    std::uint64_t distance_max_age_us{250000U};
+    std::uint64_t hygrometer_max_age_us{2000000U};
+    std::uint64_t link_max_age_us{3000000U};
+};
+
+/**
+ * @brief Build telemetry only from currently valid, fresh message samples.
+ *
+ * Invalid/stale sensor values remain zero with their validity bit clear;
+ * previous values are never retained by this stateless builder.
+ */
+class TelemetrySnapshotBuilder final {
+public:
+    [[nodiscard]] static TelemetrySnapshot build(
+        const std::uint64_t now_us,
+        const std::uint32_t flight_time_s,
+        const bool flight_time_valid,
+        const msg::VehicleAirData& air_data,
+        const msg::SensorCombined& combined,
+        const msg::DistanceSensor& distance,
+        const msg::SensorHygrometer& hygrometer,
+        const msg::LinkStatus& link,
+        const TelemetryFreshness freshness = {}) noexcept
+    {
+        TelemetrySnapshot output{};
+        output.timestamp_us = now_us;
+        output.flight_time_s = flight_time_s;
+        output.flight_time_valid = flight_time_valid;
+
+        if (freshness.altitude_max_age_us > 0U &&
+            is_fresh(now_us, air_data.timestamp_sample, freshness.altitude_max_age_us) &&
+            air_data.valid && std::isfinite(air_data.baro_alt_rel_m)) {
+            output.altitude_m = air_data.baro_alt_rel_m;
+            output.altitude_valid = true;
+            output.baro_altitude_m = air_data.baro_alt_rel_m;
+            output.barometer_valid = true;
+        }
+
+        const bool imu_fresh = freshness.imu_max_age_us > 0U &&
+            combined.valid &&
+            is_fresh(now_us, combined.timestamp_sample, freshness.imu_max_age_us);
+        if (imu_fresh && (combined.valid_flags & 0x02U) != 0U &&
+            finite3(combined.accel_m_s2)) {
+            std::copy_n(combined.accel_m_s2, 3U, output.accel_m_s2.begin());
+            output.accel_valid = true;
+        }
+        if (imu_fresh && (combined.valid_flags & 0x01U) != 0U &&
+            finite3(combined.gyro_rad)) {
+            std::copy_n(combined.gyro_rad, 3U, output.gyro_rad_s.begin());
+            output.gyro_valid = true;
+        }
+
+        if (freshness.distance_max_age_us > 0U && distance.valid &&
+            distance.range_status == 0U && distance.signal_quality > 0U &&
+            is_fresh(now_us, distance.timestamp_sample, freshness.distance_max_age_us) &&
+            std::isfinite(distance.current_distance_m) &&
+            std::isfinite(distance.min_distance_m) &&
+            std::isfinite(distance.max_distance_m) &&
+            distance.min_distance_m >= 0.0F &&
+            distance.max_distance_m >= distance.min_distance_m &&
+            distance.current_distance_m >= distance.min_distance_m &&
+            distance.current_distance_m <= distance.max_distance_m) {
+            output.distance_m = distance.current_distance_m;
+            output.distance_valid = true;
+        }
+
+        if (freshness.hygrometer_max_age_us > 0U && hygrometer.valid &&
+            is_fresh(now_us, hygrometer.timestamp_sample, freshness.hygrometer_max_age_us) &&
+            std::isfinite(hygrometer.temperature_c) &&
+            std::isfinite(hygrometer.humidity_rh) &&
+            hygrometer.humidity_rh >= 0.0F && hygrometer.humidity_rh <= 100.0F) {
+            output.temperature_c = hygrometer.temperature_c;
+            output.humidity_percent = hygrometer.humidity_rh;
+            output.sht30_valid = true;
+        }
+
+        if (freshness.link_max_age_us > 0U && link.valid &&
+            link.connected && link.heartbeat_valid &&
+            is_fresh(now_us, link.timestamp_sample, freshness.link_max_age_us) &&
+            static_cast<std::uint8_t>(link.signal_quality) >
+                static_cast<std::uint8_t>(msg::SignalQuality::Unknown) &&
+            static_cast<std::uint8_t>(link.signal_quality) <=
+                static_cast<std::uint8_t>(msg::SignalQuality::Critical)) {
+            output.rssi_dbm = link.rssi_dbm;
+            output.signal_quality = link.signal_quality;
+            output.link_valid = true;
+        }
+        return output;
+    }
+
+private:
+    [[nodiscard]] static bool is_fresh(
+        const std::uint64_t now_us, const std::uint64_t sample_us,
+        const std::uint64_t maximum_age_us) noexcept
+    {
+        return sample_us != 0U && now_us >= sample_us &&
+               now_us - sample_us <= maximum_age_us;
+    }
+
+    [[nodiscard]] static bool finite3(const float values[3U]) noexcept
+    {
+        return std::isfinite(values[0U]) && std::isfinite(values[1U]) &&
+               std::isfinite(values[2U]);
+    }
+};
+
 /** @brief Explicit-validity, fixed-size big-endian telemetry wire format. */
 class TelemetryCodec final {
 public:
