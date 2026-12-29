@@ -87,6 +87,17 @@ remains connected); peer disconnect or heartbeat timeout releases ownership
 and invalidates that peer's session. Manual-control and vehicle commands are
 accepted only from the current owner while its heartbeat is fresh.
 
+## Heartbeat and RSSI
+
+The default authenticated-heartbeat timeout is **3,000,000 microseconds (3 seconds)**.
+At exactly 3 seconds the heartbeat is still fresh; after that boundary it
+expires, control ownership is released, the peer session key is cleared and
+LinkStatus reports the link as disconnected. This threshold aligns with the
+Commander communication-loss transition. RSSI thresholds default to GOOD at
+-60 dBm and WEAK at -75 dBm, but are configurable; these defaults are starting
+values only and require field logging to validate. CRITICAL RSSI is a warning
+classification only and never creates a LAND command.
+
 ## Payloads
 
 - **ManualControl (8 bytes):** roll, pitch and yaw as signed Q15 big-endian
