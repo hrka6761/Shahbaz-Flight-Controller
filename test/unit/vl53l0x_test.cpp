@@ -97,6 +97,12 @@ public:
 
         const std::uint8_t reg = tx_data[0U];
         ++read_count;
+        if (reg == 0x83U && rx_length == 1U) {
+            // Model the sensor asserting SPAD information ready after the
+            // host has armed the hidden-page poll sequence.
+            rx_data[0U] = 0x01U;
+            return I2cStatus::Ok;
+        }
         if (reg == VL53L0X::kResultInterruptStatus && rx_length == 1U) {
             rx_data[0U] = measurement_ready ? 0x07U : 0x00U;
             return I2cStatus::Ok;
@@ -145,6 +151,7 @@ public:
 
     void reset_chip() noexcept
     {
+        registers.fill(0U);
         registers[0xC0U] = 0xEEU;
         registers[0xC1U] = 0xAAU;
         registers[0xC2U] = 0x10U;
@@ -338,6 +345,9 @@ TEST(VL53L0X, InitializationAndSingleShotMeasurementRunOnWorkQueueAndPublishToUo
     EXPECT_GT(bus.write_count, 60U);
     EXPECT_EQ(bus.registers[0x88U], 0x00U);
     EXPECT_EQ(bus.registers[0x01U], 0xE8U);
+    EXPECT_EQ(bus.registers[0x4FU], 0x00U);
+    EXPECT_EQ(bus.registers[0x4EU], 0x2CU);
+    EXPECT_EQ(bus.registers[0xB6U], 0xB4U);
 
     advance_and_run(clock, queue, VL53L0X::kPollIntervalUs);
     ASSERT_EQ(topic.copy(sample, generation), TopicStatus::Ok);
@@ -418,6 +428,7 @@ TEST(VL53L0XWorkItem, NackFailsClosedAndCanRecoverAfterExplicitXshutReset)
     EXPECT_FALSE(last_valid);
 
     EXPECT_EQ(worker.stop(), WorkQueueStatus::Ok);
+    bus.reset_chip(); // Mock the hardware reset caused by the XSHUT low pulse.
     ASSERT_EQ(worker.start(), Status::Ok);
     run_until_range_waiting(clock, queue, worker);
     advance_and_run(clock, queue, VL53L0X::kPollIntervalUs);
