@@ -83,6 +83,21 @@ platform::GpioStatus EspGpio::register_isr(std::uint8_t pin, platform::GpioEdge 
     return platform::GpioStatus::Ok;
 }
 
+platform::GpioStatus EspGpio::unregister_isr(std::uint8_t pin) noexcept
+{
+    if (!supported(pin)) return platform::GpioStatus::InvalidPin;
+    auto& slot = isr_slots_[pin];
+    if (!slot.registered) return platform::GpioStatus::InvalidState;
+
+    const auto gpio = static_cast<gpio_num_t>(pin);
+    if (gpio_set_intr_type(gpio, GPIO_INTR_DISABLE) != ESP_OK)
+        return platform::GpioStatus::ResourceError;
+    if (gpio_isr_handler_remove(gpio) != ESP_OK)
+        return platform::GpioStatus::ResourceError;
+    slot = {};
+    return platform::GpioStatus::Ok;
+}
+
 void IRAM_ATTR EspGpio::dispatch(void* argument)
 {
     auto* slot = static_cast<IsrSlot*>(argument);
