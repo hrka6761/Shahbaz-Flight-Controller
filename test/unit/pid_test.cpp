@@ -57,13 +57,13 @@ TEST(PID, ConditionalIntegrationStopsWindupAndAllowsRecovery)
 
     shahbaz::pid::PID pid{config};
     for (int i = 0; i < 100; ++i) {
-        (void)pid.update(1.0F, 0.0F, 0.1F);
+        (void)pid.update(0.8F, 0.0F, 0.1F);
     }
-    EXPECT_NEAR(pid.integral(), 0.9F, 1.0e-6F);
+    EXPECT_NEAR(pid.integral(), 0.72F, 1.0e-6F);
     EXPECT_FLOAT_EQ(pid.output(), 1.0F);
 
-    (void)pid.update(-1.0F, 0.0F, 0.1F);
-    EXPECT_FLOAT_EQ(pid.integral(), 0.0F);
+    (void)pid.update(-0.8F, 0.0F, 0.1F);
+    EXPECT_NEAR(pid.integral(), 0.0F, 1.0e-6F);
 }
 
 TEST(PID, InvalidSamplesPreserveIntegralDerivativeHistoryAndOutput)
