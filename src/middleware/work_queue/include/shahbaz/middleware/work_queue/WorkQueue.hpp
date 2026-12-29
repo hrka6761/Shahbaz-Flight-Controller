@@ -77,7 +77,12 @@ public:
     static constexpr std::size_t kCapacity = 32U;
     static constexpr std::size_t kIsrCapacity = 8U;
 
-    explicit WorkQueue(platform::Mutex& mutex) noexcept : mutex_(mutex) {}
+    explicit WorkQueue(platform::Mutex& mutex) noexcept : mutex_(mutex)
+    {
+        for (auto& slot : isr_items_) {
+            slot.store(nullptr, std::memory_order_relaxed);
+        }
+    }
 
     /** @brief Enqueue a one-shot item at an absolute monotonic deadline. */
     [[nodiscard]] WorkQueueStatus schedule(
