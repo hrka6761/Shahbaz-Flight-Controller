@@ -17,8 +17,7 @@ namespace shahbaz::modules::wifi_link {
 
 struct MavlinkParseStats final {
     std::uint32_t accepted_frames{0};
-    std::uint32_t bad_crc_frames{0};
-    std::uint32_t bad_signature_frames{0};
+    std::uint32_t parse_errors{0};
     std::uint32_t mavlink1_frames{0};
     std::uint32_t signed_frames{0};
     std::uint32_t unsupported_incompat_flags{0};
@@ -52,15 +51,16 @@ public:
         for (std::size_t i = 0U; i < length; ++i) {
             mavlink_message_t decoded{};
             mavlink_status_t decoded_status{};
+            const std::uint8_t parse_errors_before = rx_status_.parse_error;
             const auto framing = mavlink_parse_char_buffer(
                 &rx_message_, &rx_status_, data[i], &decoded, &decoded_status);
 
-            if (framing == MAVLINK_FRAMING_BAD_CRC) {
-                ++stats_.bad_crc_frames;
-                continue;
-            }
-            if (framing == MAVLINK_FRAMING_BAD_SIGNATURE) {
-                ++stats_.bad_signature_frames;
+            // The official convenience parser deliberately converts BAD_CRC
+            // and BAD_SIGNATURE into INCOMPLETE (0) after resetting its state.
+            // Observe its documented parse_error counter rather than assuming
+            // the framing return value exposes those rejected frames.
+            if (rx_status_.parse_error != parse_errors_before) {
+                ++stats_.parse_errors;
                 continue;
             }
             if (framing != MAVLINK_FRAMING_OK) {
