@@ -61,7 +61,7 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 ### 5. اعتبار و تازگی تله‌متری
 
-پیاده‌سازی encoder در شاخهٔ T7.1 اکنون این mappingها را دارد: `HIGHRES_IMU` از `SensorCombined` با NaN/`fields_updated`؛ `SCALED_PRESSURE` با Pa→hPa و °C→centi-°C؛ `ALTITUDE.altitude_relative` با ارتفاع مثبت‌روبه‌بالا؛ `DISTANCE_SENSOR` با m→cm و orientation رو به پایین؛ `HYGROMETER_SENSOR` با centi-°C/centi-%؛ `NAMED_VALUE_INT/FLIGHT_MS`؛ `NAMED_VALUE_FLOAT/WIFI_RSSI` و `NAMED_VALUE_INT/WIFI_QUAL`. نمونه‌های stale یا future بر اساس ساعت monotonic حذف می‌شوند. حدود freshness پیش‌فرض قابل تنظیم‌اند و باید با نرخ واقعی حسگر/برد در T8.4/HIL تأیید شوند.
+پیاده‌سازی encoder در شاخهٔ T7.1 اکنون این mappingها را دارد: `HIGHRES_IMU` از `SensorCombined` با NaN/`fields_updated`؛ `SCALED_PRESSURE` با Pa→hPa و °C→centi-°C؛ `ALTITUDE.altitude_relative` با ارتفاع مثبت‌روبه‌بالا؛ `DISTANCE_SENSOR` با m→cm و orientation رو به پایین؛ `HYGROMETER_SENSOR` با centi-°C/centi-%؛ `NAMED_VALUE_INT/FLIGHT_MS`؛ `NAMED_VALUE_FLOAT/WIFI_RSSI` و `NAMED_VALUE_INT/WIFI_QUAL`. نمونه‌های stale یا future بر اساس ساعت monotonic حذف می‌شوند. تله‌متری مشترک با `broadcast_telemetry()` و مقادیر مختص هر station مانند RSSI با `send_telemetry_to_peer()` ارسال می‌شوند تا مقدار یک گوشی برای گوشی دیگر افشا/اشتباه نشود. حدود freshness پیش‌فرض قابل تنظیم‌اند و باید با نرخ واقعی حسگر/برد در T8.4/HIL تأیید شوند.
 
 - مقادیر ناموجود/نامعتبر طبق قرارداد پیام MAVLink با مقدار invalid استاندارد (برای نمونه NaN در فیلدهای شناور یا `fields_updated` در `HIGHRES_IMU`) اعلام می‌شوند.
 - نمونهٔ منقضی نباید به‌صورت دادهٔ زنده منتشر شود؛ کلاینت نیز stale شدن هر stream را بر اساس زمان دریافت خودش تشخیص می‌دهد.
@@ -91,13 +91,21 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 مخزن رسمی کلاینت `hrka6761/Shahbaz-Android-Controller` هنوز شروع نشده است. هنگام شروع آن، از یک پیاده‌سازی Kotlin که MAVLink 2 را پشتیبانی می‌کند (مانند `mavlink-kotlin`) و کتابخانهٔ DTLS نگهداری‌شده (مانند Bouncy Castle) استفاده می‌شود. نسخه و artifact نهایی باید در Gradle resolve، روی Android build و با ESP-IDF interoperability test شود؛ ذکر کتابخانه در این ADR به‌معنای ادعای تست‌شدن روی اپ نیست.
 
-## معیارهای پذیرش پیش از Merge
+## معیارهای پذیرش
 
-1. تست‌های Host برای MAVLink parser/encoder، mapping پیام‌ها، جهت محورها/واحدها، command ACK، مالکیت دو peer، heartbeat expiry و invalid/stale telemetry پاس شوند.
-2. Build واقعی ESP-IDF v5.4.4 با DTLS/PSK فعال موفق باشد.
-3. تست بین‌پلتفرمی Android ↔ ESP32-S3 ثابت کند که PSK و cipher suite دقیقاً مشترک‌اند و handshake، رمزگشایی، Heartbeat، کنترل و تله‌متری کار می‌کنند.
-4. دسترسی بدون DTLS، PSK اشتباه، پیام از peer غیرمالک، پیام تکراری/replay و فرمان منقضی هیچ اثر کنترلی نداشته باشند.
-5. هیچ ادعای HIL، Wi-Fi واقعی یا پرواز بدون اجرای اندازه‌گیری مربوطه ثبت نشود.
+### Merge لایهٔ کاربردی T7.1
+
+1. تست‌های Host برای MAVLink parser/encoder، mapping پیام‌ها، جهت محورها/واحدها، command ACK، مالکیت دو peer، قفل source identity، ارسال unicast تله‌متری هر peer، heartbeat expiry و invalid/stale telemetry پاس شوند.
+2. فقط API نوع‌دار `DtlsPeerSession` ورودی را بپذیرد؛ مسیر boolean/plaintext یا fallback ناامن در لایهٔ کاربردی وجود نداشته باشد.
+3. CI شامل Host ASan/UBSan، Middleware TSan و Build/Verify firmware فعلی ESP32-S3 موفق باشد. این build به‌تنهایی نباید به‌عنوان اثبات اجرای DTLS/SoftAP تلقی شود.
+4. هیچ framing، crypto یا dialect اختصاصی در لایهٔ MAVLink ساخته نشود.
+
+### تکمیل transport در T8.4 و Android
+
+1. Build واقعی ESP-IDF v5.4.4 با DTLS/PSK فعال موفق باشد و `DtlsServer` فقط پس از handshake موفق handle بسازد.
+2. تست بین‌پلتفرمی Android ↔ ESP32-S3 ثابت کند که PSK و cipher suite دقیقاً مشترک‌اند و handshake، رمزگشایی، Heartbeat، کنترل و تله‌متری کار می‌کنند.
+3. PSK اشتباه، datagram دست‌کاری‌شده، replay، timeout و قطع transport هیچ اثر کنترلی نداشته باشند.
+4. CPU/RAM/latency و رفتار packet loss روی برد اندازه‌گیری شود؛ هیچ ادعای HIL، Wi-Fi واقعی یا پرواز بدون اندازه‌گیری مربوطه ثبت نشود.
 
 ## منابع مرجع
 
