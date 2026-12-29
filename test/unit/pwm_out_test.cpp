@@ -69,6 +69,8 @@ public:
 };
 
 struct Fixture final {
+    explicit Fixture(const Config& initial = Config{400U, 900U, 1100U, 2000U, 900U, 20U, 50U}) noexcept
+        : config(initial), output(pwm, fault_topic, config) {}
     shahbaz::test::HostMutex topic_data_mutex;
     shahbaz::test::HostMutex topic_callback_mutex;
     Topic<shahbaz::msg::ActuatorOutputStatus> fault_topic{
@@ -76,8 +78,8 @@ struct Fixture final {
         topic_data_mutex,
         topic_callback_mutex};
     FakePwm pwm;
-    Config config{400U, 900U, 1100U, 2000U, 900U, 20U, 50U};
-    PwmOut output{pwm, fault_topic, config};
+    Config config;
+    PwmOut output;
 
     shahbaz::msg::ActuatorMotors valid_motors(
         const std::uint64_t sample_time = 100U) const noexcept
@@ -135,17 +137,13 @@ TEST(PwmOut, MapsFourMotorsToWiringGpioAndUsesExplicitConfiguration)
 
 TEST(PwmOut, RejectsUnconfiguredOrInvalidPulseAndFrequencyValues)
 {
-    Fixture f;
-    f.config.frequency_hz = 0U;
+    Fixture f{Config{0U, 900U, 1100U, 2000U, 900U, 20U, 50U}};
     EXPECT_EQ(f.output.init(), Status::InvalidConfig);
 
-    Fixture invalid_order;
-    invalid_order.config.min_us = 1200U;
-    invalid_order.config.idle_us = 1100U;
+    Fixture invalid_order{Config{400U, 1200U, 1100U, 2000U, 900U, 20U, 50U}};
     EXPECT_EQ(invalid_order.output.init(), Status::InvalidConfig);
 
-    Fixture no_policy;
-    no_policy.config.failsafe_hold_us = 0U;
+    Fixture no_policy{Config{400U, 900U, 1100U, 2000U, 900U, 20U, 0U}};
     EXPECT_EQ(no_policy.output.init(), Status::InvalidConfig);
 }
 
