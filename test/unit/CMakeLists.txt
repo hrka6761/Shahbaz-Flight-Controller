@@ -130,6 +130,9 @@ shahbaz_add_unit_test(shahbaz_vl53l0x_test
 target_include_directories(shahbaz_vl53l0x_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/drivers/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/work_queue/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/distance_sensor/vl53l0x/include"
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
