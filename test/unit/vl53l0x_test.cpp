@@ -282,6 +282,10 @@ TEST(VL53L0X, InvalidStatusQualityOutOfRangeAndStaleResultsNeverKeepOldDistance)
         VL53L0X::make_message(0U, 850U, 30U, 2000U, 0U, 100U, 110U, 20U, output),
         Status::InvalidQuality);
     EXPECT_FALSE(output.valid);
+    EXPECT_EQ(
+        VL53L0X::make_message(0U, 850U, 30U, 2000U, 24U, 100U, 110U, 20U, output),
+        Status::InvalidQuality);
+    EXPECT_FALSE(output.valid);
 
     EXPECT_EQ(
         VL53L0X::make_message(0U, 2500U, 30U, 2000U, 90U, 100U, 110U, 20U, output),
@@ -391,6 +395,44 @@ TEST(VL53L0XWorkItem, TimeoutPublishesInvalidMessageAndNeverReusesLastDistance)
     EXPECT_EQ(sample.range_status, 0xFFU);
     EXPECT_TRUE(std::isnan(sample.current_distance_m));
     EXPECT_EQ(worker.state(), VL53L0XWorkItem::State::Fault);
+}
+
+
+TEST(VL53L0XWorkItem, WeakSignalReplacesPreviousValidRangeWithInvalidSample)
+{
+    Vl53Bus bus;
+    shahbaz::test::FakeClock clock;
+    shahbaz::test::HostMutex queue_mutex;
+    shahbaz::test::HostMutex topic_data_mutex;
+    shahbaz::test::HostMutex topic_callback_mutex;
+    WorkQueue queue{queue_mutex};
+    VL53L0X sensor{bus};
+    Topic<shahbaz::msg::DistanceSensor> topic{
+        shahbaz::msg::TopicId::DistanceSensor, topic_data_mutex, topic_callback_mutex};
+    VL53L0XWorkItem worker{queue, sensor, &fake_now, &clock, 30U, 2000U, topic};
+
+    ASSERT_EQ(worker.start(), Status::Ok);
+    run_until_range_waiting(clock, queue, worker);
+    advance_and_run(clock, queue, VL53L0X::kPollIntervalUs);
+
+    shahbaz::msg::DistanceSensor sample{};
+    std::uint64_t generation = 0U;
+    ASSERT_EQ(topic.copy(sample, generation), TopicStatus::Ok);
+    ASSERT_TRUE(sample.valid);
+    ASSERT_EQ(worker.successful_samples(), 1U);
+
+    bus.set_range(11U, 850U, 0x0010U, 0x0010U, 5U); // Below 0.25 MCPS.
+    advance_and_run(clock, queue, VL53L0XWorkItem::kMeasurementPeriodUs);
+    ASSERT_EQ(worker.state(), VL53L0XWorkItem::State::WaitingForRange);
+    advance_and_run(clock, queue, VL53L0X::kPollIntervalUs);
+
+    ASSERT_EQ(topic.copy(sample, generation), TopicStatus::Ok);
+    EXPECT_FALSE(sample.valid);
+    EXPECT_EQ(sample.range_status, 0U);
+    EXPECT_LT(sample.signal_quality, VL53L0X::kMinimumValidQuality);
+    EXPECT_TRUE(std::isnan(sample.current_distance_m));
+    EXPECT_EQ(worker.successful_samples(), 1U);
+    EXPECT_EQ(worker.state(), VL53L0XWorkItem::State::WaitingForNextMeasurement);
 }
 
 TEST(VL53L0XWorkItem, NackFailsClosedAndCanRecoverAfterExplicitXshutReset)

@@ -254,6 +254,15 @@ private:
             fail(read_status, 0xFFU, false);
             return;
         }
+        if (read_status != Status::Ok) {
+            // A completed but invalid sensor result must replace any prior
+            // valid sample instead of leaking the last known distance.
+            publish_invalid(now, now, reading.range_status, reading.quality);
+            last_status_.store(read_status, std::memory_order_release);
+            state_.store(State::WaitingForNextMeasurement, std::memory_order_release);
+            (void)schedule(kMeasurementPeriodUs);
+            return;
+        }
 
         msg::DistanceSensor sample{};
         const Status validation = VL53L0X::make_message(

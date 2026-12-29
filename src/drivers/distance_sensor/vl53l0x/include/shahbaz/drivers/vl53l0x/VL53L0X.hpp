@@ -62,6 +62,7 @@ public:
     static constexpr std::uint32_t kInitStepDelayUs = 100U;
     static constexpr std::uint16_t kNoTargetDistanceMm = 8190U;
     static constexpr std::uint16_t kMinReturnSignalQ9_7 = 32U; // ST API default 0.25 MCPS.
+    static constexpr std::uint8_t kMinimumValidQuality = 25U; // 0.25 MCPS normalized to [0,100].
 
     explicit VL53L0X(
         platform::I2cBus& bus,
@@ -287,7 +288,7 @@ public:
         if (range_status != 0U) {
             return Status::InvalidStatus;
         }
-        if (quality == 0U || quality > 100U) {
+        if (quality < kMinimumValidQuality || quality > 100U) {
             return Status::InvalidQuality;
         }
         if (min_mm == 0U || max_mm <= min_mm ||

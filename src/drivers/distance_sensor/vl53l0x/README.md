@@ -27,7 +27,7 @@ The implementation currently supports the reference revision `0x10`. A mismatche
 - invalid publication on NACK, timeout, invalid status, weak return signal, out-of-range value, or stale data;
 - no previous distance is copied into an invalid sample.
 
-The `DistanceSensor` message carries metres, sample/publish timestamps, `range_status` and `signal_quality`. The range status uses the ST API convention (0 = valid, 1..5 = error classes, 255 = no update). Device status codes are normalized conservatively from `RESULT_RANGE_STATUS`; Sigma estimation is not implemented in this driver yet, so the driver does not synthesize the ST PAL Sigma-Fail status. Signal quality is a normalized return-signal indicator derived from the sensor's Q9.7 return-signal rate, not a calibrated probability.
+The `DistanceSensor` message carries metres, sample/publish timestamps, `range_status` and `signal_quality`. The range status uses the ST API convention (0 = valid, 1..5 = error classes, 255 = no update). Device status codes are normalized conservatively from `RESULT_RANGE_STATUS`; Sigma estimation is not implemented in this driver yet, so the driver does not synthesize the ST PAL Sigma-Fail status. Signal quality is a normalized return-signal indicator derived from the sensor's Q9.7 return-signal rate, not a calibrated probability; the validity floor corresponds to the ST default 0.25 MCPS signal-rate limit.
 
 ## XSHUT
 
