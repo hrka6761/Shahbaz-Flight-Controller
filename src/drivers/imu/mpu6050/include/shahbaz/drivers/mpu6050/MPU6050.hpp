@@ -198,9 +198,9 @@ public:
             word(bytes[12U], bytes[13U])
         }};
 
-        const drivers::AccelHelper accel_helper{
+        const ::shahbaz::drivers::AccelHelper accel_helper{
             reg::kGravity / reg::kAccelLsbPerG};
-        const drivers::GyroHelper gyro_helper{
+        const ::shahbaz::drivers::GyroHelper gyro_helper{
             reg::kDegToRad / reg::kGyroLsbPerDps};
 
         if (!accel_helper.publish(
