@@ -51,22 +51,23 @@ public:
         for (std::size_t i = 0U; i < length; ++i) {
             mavlink_message_t decoded{};
             mavlink_status_t decoded_status{};
-            const std::uint8_t parse_errors_before = rx_status_.parse_error;
-            const auto framing = mavlink_parse_char_buffer(
+            // Use the upstream framing API directly so BAD_CRC and
+            // BAD_SIGNATURE remain distinguishable from an incomplete frame.
+            // mavlink_parse_char_buffer() intentionally converts both errors
+            // to INCOMPLETE and updates/reset its transient parse counter on
+            // each byte; sampling that counter per byte can falsely add 255.
+            const auto framing = mavlink_frame_char_buffer(
                 &rx_message_, &rx_status_, data[i], &decoded, &decoded_status);
 
-            // The official convenience parser deliberately converts BAD_CRC
-            // and BAD_SIGNATURE into INCOMPLETE (0) after resetting its state.
-            // Observe its documented parse_error counter rather than assuming
-            // the framing return value exposes those rejected frames.
             if (framing != MAVLINK_FRAMING_OK) {
-                // Incomplete bytes do not change this counter. Errors such as
-                // BAD_CRC/BAD_SIGNATURE are converted to INCOMPLETE by the
-                // official wrapper after incrementing parse_error. Unsigned
-                // arithmetic also handles its 8-bit counter wrap.
-                const std::uint8_t parse_error_delta =
-                    static_cast<std::uint8_t>(rx_status_.parse_error - parse_errors_before);
-                stats_.parse_errors += parse_error_delta;
+                if (framing == MAVLINK_FRAMING_BAD_CRC) {
+                    ++stats_.parse_errors;
+                } else if (framing == MAVLINK_FRAMING_BAD_SIGNATURE) {
+                    ++stats_.parse_errors;
+                    ++stats_.signed_frames;
+                } else if (framing != MAVLINK_FRAMING_INCOMPLETE) {
+                    ++stats_.parse_errors;
+                }
                 continue;
             }
 
