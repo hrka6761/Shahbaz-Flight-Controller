@@ -26,6 +26,10 @@
 namespace shahbaz::modules::wifi_link {
 
 inline constexpr std::size_t kMaxWifiLinkPeers = 2U;
+// Cap each authenticated UDP datagram to four maximum-size MAVLink 2 frames.
+// This is an ingress resource bound, not a new packet format.
+inline constexpr std::size_t kMaxWifiDatagramBytes =
+    4U * static_cast<std::size_t>(MAVLINK_MAX_PACKET_LEN);
 
 struct WifiLinkConfig final {
     MavlinkTarget target{};
@@ -45,6 +49,7 @@ enum class WifiLinkReceiveStatus : std::uint8_t {
     InvalidArgument,
     Unauthenticated,
     PeerCapacityExceeded,
+    DatagramTooLarge,
     InvalidConfiguration
 };
 
@@ -77,6 +82,10 @@ struct WifiLinkCallbacks final {
  * Call receive() only with authenticated/decrypted datagram bytes from the
  * secure transport. Call transport_closed() on DTLS close and tick() from a
  * monotonic periodic context to expire stale heartbeats and leases.
+ *
+ * This class is deliberately lock-free and not thread-safe. All public methods
+ * must be serialized by one transport executor/task. Callbacks execute inline,
+ * must be non-blocking, and must not re-enter WifiLink.
  */
 class WifiLink final {
 public:
@@ -120,6 +129,9 @@ public:
         }
         if (!dtls_authenticated) {
             return {WifiLinkReceiveStatus::Unauthenticated, 0U};
+        }
+        if (length > kMaxWifiDatagramBytes) {
+            return {WifiLinkReceiveStatus::DatagramTooLarge, 0U};
         }
 
         PeerState* peer = find_peer(peer_id);
@@ -170,17 +182,29 @@ public:
     /** @brief Must be called when the transport closes or discards a DTLS peer. */
     void transport_closed(
         const std::uint32_t peer_id,
+        const std::uint64_t now_us,
         const WifiLinkCallbacks& callbacks) noexcept
     {
-        if (peer_id == 0U) {
+        if (peer_id == 0U || now_us == 0U) {
             return;
         }
+        last_now_us_ = now_us;
         release_owner(peer_id);
         if (PeerState* peer = find_peer(peer_id); peer != nullptr) {
+            if (callbacks.publish_link_status != nullptr) {
+                msg::LinkStatus closed = make_link_status(*peer, now_us);
+                closed.connected = false;
+                closed.heartbeat_valid = false;
+                closed.active_client_id = 0U;
+                closed.rssi_dbm = 0;
+                closed.signal_quality = msg::SignalQuality::Unknown;
+                callbacks.publish_link_status(
+                    callbacks.context, peer_id, closed);
+            }
             *peer = PeerState{};
             peer->heartbeat = HeartbeatMonitor(config_.heartbeat);
         }
-        publish_all_status(last_now_us_, callbacks);
+        publish_all_status(now_us, callbacks);
     }
 
     /** @brief Send telemetry to every authenticated peer with a fresh heartbeat. */
@@ -190,7 +214,11 @@ public:
         const WifiLinkCallbacks& callbacks) const noexcept
     {
         if (!valid_config_ || now_us == 0U ||
-            message.len == 0U || callbacks.send_mavlink == nullptr) {
+            message.magic != MAVLINK_STX || message.len == 0U ||
+            message.sysid != config_.target.system_id ||
+            message.compid != config_.target.component_id ||
+            message.incompat_flags != 0U ||
+            callbacks.send_mavlink == nullptr) {
             return 0U;
         }
 

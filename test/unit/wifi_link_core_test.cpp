@@ -185,6 +185,13 @@ TEST(WifiLink, RejectsPlaintextAndInvalidDatagramsBeforeParsing)
     const auto invalid = link.receive(
         10U, true, -50, true, nullptr, heartbeat.length, 1000000U, callbacks);
     EXPECT_EQ(invalid.status, WifiLinkReceiveStatus::InvalidArgument);
+    EXPECT_FALSE(link.link_status(10U, 1000000U).valid);
+
+    std::array<std::uint8_t, kMaxWifiDatagramBytes + 1U> oversized{};
+    const auto too_large = link.receive(
+        10U, true, -50, true, oversized.data(), oversized.size(),
+        1000000U, callbacks);
+    EXPECT_EQ(too_large.status, WifiLinkReceiveStatus::DatagramTooLarge);
     EXPECT_EQ(capture.manual_count, 0U);
     EXPECT_EQ(capture.command_count, 0U);
 }
@@ -293,10 +300,19 @@ TEST(WifiLink, ClosingOwnerTransportReleasesLease)
     receive(link, 10U, make_claim(), 1000100U, callbacks);
     ASSERT_EQ(link.owner_peer_id(), 10U);
 
-    link.transport_closed(10U, callbacks);
+    const std::size_t link_events_before_close = capture.link_count;
+    link.transport_closed(10U, 1000200U, callbacks);
     EXPECT_EQ(link.owner_peer_id(), 0U);
     EXPECT_TRUE(link.awaiting_takeover());
     EXPECT_FALSE(link.link_status(10U, 1000200U).valid);
+    ASSERT_GT(capture.link_count, link_events_before_close);
+    const auto& disconnected = capture.links[link_events_before_close];
+    EXPECT_TRUE(disconnected.valid);
+    EXPECT_FALSE(disconnected.connected);
+    EXPECT_FALSE(disconnected.heartbeat_valid);
+    EXPECT_EQ(disconnected.active_client_id, 0U);
+    EXPECT_TRUE(disconnected.awaiting_takeover);
+    EXPECT_EQ(capture.link_peers[link_events_before_close], 10U);
 }
 
 TEST(WifiLink, EnforcesFixedPeerCapacity)
@@ -373,4 +389,24 @@ TEST(WifiLink, ExpiresRssiMeasurementIndependentlyFromHeartbeat)
     EXPECT_EQ(status.rssi_timestamp_sample, 1000000U);
     EXPECT_EQ(status.signal_quality, shahbaz::msg::SignalQuality::Unknown);
     EXPECT_EQ(status.rssi_dbm, 0);
+}
+
+
+TEST(WifiLink, BroadcastRejectsNonV2OrForeignSystemTelemetry)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+
+    mavlink_message_t foreign{};
+    (void)mavlink_msg_heartbeat_pack(
+        2U, MAV_COMP_ID_AUTOPILOT1, &foreign,
+        MAV_TYPE_QUADROTOR, MAV_AUTOPILOT_GENERIC,
+        0U, 0U, MAV_STATE_STANDBY);
+    EXPECT_EQ(link.broadcast_telemetry(foreign, 1000100U, callbacks), 0U);
+
+    mavlink_message_t invalid{};
+    invalid.len = 10U;
+    EXPECT_EQ(link.broadcast_telemetry(invalid, 1000100U, callbacks), 0U);
 }
