@@ -325,3 +325,11 @@ target_include_directories(shahbaz_mavlink_protocol_test PRIVATE
 # under -Werror while treating upstream implementation warnings as system code.
 target_include_directories(shahbaz_mavlink_protocol_test SYSTEM PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../third_party/mavlink")
+
+shahbaz_add_unit_test(shahbaz_mavlink_message_mapping_test
+    SOURCES mavlink_message_mapping_test.cpp)
+target_include_directories(shahbaz_mavlink_message_mapping_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
+target_include_directories(shahbaz_mavlink_message_mapping_test SYSTEM PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../third_party/mavlink")
