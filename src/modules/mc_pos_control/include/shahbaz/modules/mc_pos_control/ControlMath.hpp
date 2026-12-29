@@ -71,7 +71,8 @@ public:
     {
         thrust_body = msg::VehicleThrustSetpoint{};
         attitude = msg::VehicleAttitudeSetpoint{};
-        if (!std::isfinite(yaw_rad) || !std::isfinite(yaw_rate_rad_s) ||
+        if (!std::isfinite(yaw_rad) ||
+            (!std::isfinite(yaw_rate_rad_s) && !std::isnan(yaw_rate_rad_s)) ||
             now_us < sample_time_us) {
             return false;
         }

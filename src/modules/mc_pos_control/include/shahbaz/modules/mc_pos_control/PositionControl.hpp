@@ -79,14 +79,15 @@ public:
         msg::VehicleAttitudeSetpoint& attitude_output,
         const float takeoff_ramp = 1.0F,
         const bool allocator_thrust_saturated = false,
-        const float yaw_rate_rad_s = 0.0F) noexcept
+        const float yaw_rate_rad_s = msg::kInvalidFloat) noexcept
     {
         thrust_output = msg::VehicleThrustSetpoint{};
         attitude_output = msg::VehicleAttitudeSetpoint{};
         if (!valid_config_ || !std::isfinite(dt_s) || dt_s <= 0.0F ||
             dt_s > config_.maximum_dt_s ||
             !std::isfinite(tilt_x_rad) || !std::isfinite(tilt_y_rad) ||
-            !std::isfinite(yaw_rad) || !std::isfinite(yaw_rate_rad_s) ||
+            !std::isfinite(yaw_rad) ||
+            (!std::isfinite(yaw_rate_rad_s) && !std::isnan(yaw_rate_rad_s)) ||
             !std::isfinite(takeoff_ramp) || takeoff_ramp < 0.0F ||
             takeoff_ramp > 1.0F || !position_fresh(position, now_us) ||
             !position.vz_valid || !std::isfinite(position.vz_m_s)) {
@@ -172,7 +173,7 @@ public:
         const double vertical_candidate =
             static_cast<double>(config_.hover_thrust) -
             static_cast<double>(config_.kp_vz) * error -
-            candidate_integral -
+            candidate_integral +
             static_cast<double>(config_.kd_vz) * filtered_derivative;
         const double max_total = static_cast<double>(
             config_.thrust_max - config_.horizontal_thrust_margin);
@@ -190,7 +191,7 @@ public:
         const double vertical_raw =
             static_cast<double>(config_.hover_thrust) -
             static_cast<double>(config_.kp_vz) * error -
-            accepted_integral -
+            accepted_integral +
             static_cast<double>(config_.kd_vz) * filtered_derivative;
         const double total_raw =
             vertical_raw / static_cast<double>(vertical_projection);

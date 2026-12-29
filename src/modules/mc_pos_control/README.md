@@ -30,8 +30,9 @@ zero thrust value is restored.
 `Disarmed -> Spoolup -> ReadyForTakeoff -> Rampup -> Flight`. Arming alone
 never initiates takeoff. The state machine requires an explicit AUTO/manual
 upward request and fresh ground contact before beginning its smoothstep ramp.
-A clock rewind restarts spoolup; disarm always resets it. Landing and disarming
-remain Commander responsibilities.
+A clock rewind restarts spoolup; disarm always resets it. If this module starts
+while the vehicle is already airborne, it bypasses the zero-thrust ready hold
+and resumes full altitude control. Landing and disarming remain Commander responsibilities.
 
 ## Runtime module and topic ownership
 

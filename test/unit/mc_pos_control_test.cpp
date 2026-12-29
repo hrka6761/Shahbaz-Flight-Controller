@@ -17,6 +17,11 @@
 #include "shahbaz/modules/mc_pos_control/TakeoffHandling.hpp"
 
 namespace {
+constexpr float kPi = 3.14159265358979323846F;
+constexpr float radians(const float degrees) noexcept
+{
+    return degrees * kPi / 180.0F;
+}
 using shahbaz::math::Quatf;
 using shahbaz::math::Vector3f;
 using shahbaz::msg::ActuatorArmed;
@@ -39,6 +44,7 @@ using shahbaz::test::HostMutex;
 using shahbaz::middleware::uorb::Topic;
 using shahbaz::middleware::work_queue::WorkQueue;
 using shahbaz::middleware::work_queue::WorkQueueStatus;
+using shahbaz::platform::hrt_abstime;
 VehicleLocalPosition position(const std::uint64_t t,const float z=0,const float vz=0,
                               const bool zv=true,const bool vzv=true) {
     VehicleLocalPosition p{}; p.timestamp=t; p.timestamp_sample=t;
@@ -159,6 +165,35 @@ TEST(McPosControl, ThrustBoundsHorizontalMarginAndTiltCone) {
     const float tilt=std::atan2(std::hypot(down.x,down.y),down.z);
     EXPECT_LE(tilt,cfg.max_tilt_rad+1e-5F);
 }
+TEST(McPosControl, DownwardAccelerationFeedbackIncreasesUpwardThrust) {
+    Config cfg{};
+    cfg.kp_vz = 0.01F;
+    cfg.ki_vz = 0.0F;
+    cfg.kd_vz = 0.1F;
+    cfg.derivative_filter_tau_s = 0.0F;
+    PositionControl c{cfg};
+    VehicleThrustSetpoint thrust{};
+    VehicleAttitudeSetpoint attitude{};
+    ASSERT_TRUE(c.update(position(100000U), 0.0F, shahbaz::msg::kInvalidFloat,
+        0.0F, 0.0F, 0.0F, 0.01F, 100000U, thrust, attitude));
+    ASSERT_TRUE(c.update(position(110000U, 0.0F, 0.2F), 0.0F,
+        shahbaz::msg::kInvalidFloat, 0.0F, 0.0F, 0.0F,
+        0.01F, 110000U, thrust, attitude));
+    EXPECT_LT(thrust.xyz[2U], -0.5F);
+}
+
+TEST(McPosControl, NanYawRateMeansNoYawFeedForward) {
+    PositionControl c{};
+    VehicleThrustSetpoint thrust{};
+    VehicleAttitudeSetpoint attitude{};
+    ASSERT_TRUE(c.update(position(120000U), 0.0F, shahbaz::msg::kInvalidFloat,
+        0.0F, 0.0F, 0.0F, 0.01F, 120000U, thrust, attitude,
+        1.0F, false, shahbaz::msg::kInvalidFloat));
+    EXPECT_TRUE(thrust.valid);
+    EXPECT_TRUE(attitude.valid);
+    EXPECT_TRUE(std::isnan(attitude.yaw_sp_move_rate_rad_s));
+}
+
 TEST(McPosControl, ZeroTakeoffRampKeepsAttitudeValidAndThrustZero) {
     PositionControl c{};VehicleThrustSetpoint thrust{};VehicleAttitudeSetpoint att{};
     ASSERT_TRUE(c.update(position(100000),0,shahbaz::msg::kInvalidFloat,
@@ -295,6 +330,49 @@ TEST(PositionControlModule, DisarmedAndStaleEkfPublishInvalidSetpoints) {
     clock.advance_us(150);ASSERT_TRUE(queue.run_one(clock.now()));EXPECT_FALSE(m.last_update_valid());
     ASSERT_EQ(to.copy(thrust,gen),shahbaz::middleware::uorb::TopicStatus::Ok);EXPECT_FALSE(thrust.valid);
 }
+TEST(PositionControlModule, AlreadyAirborneStartupDoesNotHoldCollectiveAtZero) {
+    HostMutex data, callbacks, queue_mutex;
+    FakeClock clock;
+    clock.advance_us(2000000U);
+    WorkQueue queue{queue_mutex};
+    Topic<VehicleLocalPosition> pos{shahbaz::msg::TopicId::VehicleLocalPosition, data, callbacks};
+    Topic<TrajectorySetpoint> traj{shahbaz::msg::TopicId::TrajectorySetpoint, data, callbacks};
+    Topic<ActuatorArmed> arm{shahbaz::msg::TopicId::ActuatorArmed, data, callbacks};
+    Topic<VehicleLandDetected> ld{shahbaz::msg::TopicId::VehicleLandDetected, data, callbacks};
+    Topic<VehicleControlMode> md{shahbaz::msg::TopicId::VehicleControlMode, data, callbacks};
+    Topic<ControlAllocatorStatus> al{shahbaz::msg::TopicId::ControlAllocatorStatus, data, callbacks};
+    Topic<VehicleAttitudeSetpoint> ao{shahbaz::msg::TopicId::VehicleAttitudeSetpoint, data, callbacks};
+    Topic<VehicleThrustSetpoint> to{shahbaz::msg::TopicId::VehicleThrustSetpoint, data, callbacks};
+
+    PositionControlModuleConfig cfg{};
+    cfg.takeoff.spoolup_us = 100U;
+    cfg.takeoff.rampup_us = 200U;
+    cfg.maximum_control_dt_us = 100000U;
+    cfg.maximum_trajectory_age_us = 100000U;
+    cfg.maximum_land_age_us = 100000U;
+    cfg.maximum_arm_mode_age_us = 100000U;
+    cfg.maximum_allocator_age_us = 100000U;
+    cfg.controller.maximum_position_age_us = 100000U;
+    PositionControlModule m{queue, &fake_now, &clock, pos, traj, arm, ld, md, al, ao, to, cfg};
+    ASSERT_TRUE(m.ready());
+    ASSERT_EQ(m.start(), WorkQueueStatus::Ok);
+    ASSERT_TRUE(queue.run_one(clock.now()));
+
+    (void)traj.publish(trajectory(clock.now(), 0.0F));
+    (void)arm.publish(armed(clock.now(), true));
+    (void)ld.publish(land(clock.now(), false));
+    (void)md.publish(mode(clock.now()));
+    (void)al.publish(allocation(clock.now()));
+    (void)pos.publish(position(clock.now()));
+    ASSERT_TRUE(queue.run_one(clock.now()));
+    ASSERT_TRUE(m.last_update_valid());
+
+    VehicleThrustSetpoint thrust{};
+    std::uint64_t generation = 0U;
+    ASSERT_EQ(to.copy(thrust, generation), shahbaz::middleware::uorb::TopicStatus::Ok);
+    EXPECT_GT(magnitude(thrust), 0.4F);
+}
+
 TEST(PositionControlModule, CallbackRegistrationFailureFailsReadiness) {
     HostMutex data,callbacks,queue_mutex;FakeClock clock;WorkQueue queue{queue_mutex};
     Topic<VehicleLocalPosition> pos{shahbaz::msg::TopicId::VehicleLocalPosition,data,callbacks};

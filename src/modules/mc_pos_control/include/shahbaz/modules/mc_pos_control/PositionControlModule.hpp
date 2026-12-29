@@ -219,16 +219,34 @@ public:
             const bool on_ground = land_sample_.ground_contact || land_sample_.landed;
             (void)takeoff_.update(true, takeoff_request, on_ground, now);
 
-            // Any allocator saturation freezes I until the allocator is clear.
-            const bool saturated = allocation_sample_.saturation_flags != 0U;
+            // Only the allocator's thrust-limit bit affects vertical anti-windup.
+            const bool thrust_saturated =
+                (allocation_sample_.saturation_flags & 0x08U) != 0U;
+
+            // NaN optional trajectory fields mean "no additional command".
+            // Infinity is passed through and rejected by the controller.
+            const float tilt_x = std::isnan(trajectory_sample_.tilt_x_rad)
+                ? 0.0F : trajectory_sample_.tilt_x_rad;
+            const float tilt_y = std::isnan(trajectory_sample_.tilt_y_rad)
+                ? 0.0F : trajectory_sample_.tilt_y_rad;
+            const float yaw = std::isnan(trajectory_sample_.yaw_rad)
+                ? 0.0F : trajectory_sample_.yaw_rad;
+
+            float takeoff_ramp = takeoff_.ramp_fraction(now);
+            // The controller may be enabled in an already-airborne vehicle.
+            // Do not hold collective at zero just because this local state
+            // machine did not observe the original takeoff ramp.
+            if (takeoff_.state() == TakeoffState::ReadyForTakeoff && !on_ground) {
+                takeoff_ramp = 1.0F;
+            }
+
             msg::VehicleThrustSetpoint thrust{};
             msg::VehicleAttitudeSetpoint attitude{};
             const bool valid = controller_.update(
                 position_sample_, trajectory_sample_.z_m,
-                trajectory_sample_.vz_m_s, trajectory_sample_.tilt_x_rad,
-                trajectory_sample_.tilt_y_rad, trajectory_sample_.yaw_rad,
+                trajectory_sample_.vz_m_s, tilt_x, tilt_y, yaw,
                 dt, now, thrust, attitude,
-                takeoff_.ramp_fraction(now), saturated,
+                takeoff_ramp, thrust_saturated,
                 trajectory_sample_.yawspeed_rad_s);
             last_update_valid_.store(valid, std::memory_order_release);
             if (valid) {
