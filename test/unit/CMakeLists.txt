@@ -182,6 +182,7 @@ shahbaz_add_unit_test(shahbaz_ekf_core_test
     SOURCES ekf_core_test.cpp)
 target_include_directories(shahbaz_ekf_core_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/systemlib/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/core/include")
 
 shahbaz_add_unit_test(shahbaz_ekf_module_test
