@@ -32,6 +32,7 @@ struct Config final {
                std::isfinite(damping) && damping > 0.0F &&
                std::isfinite(maximum_dt_s) && maximum_dt_s > 0.0F &&
                maximum_dt_s <= 0.5F;
+    }
 };
 
 /**
