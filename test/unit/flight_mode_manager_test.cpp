@@ -17,6 +17,7 @@ using shahbaz::test::HostMutex;
 using shahbaz::middleware::uorb::Topic;
 using shahbaz::middleware::work_queue::WorkQueue;
 using shahbaz::middleware::work_queue::WorkQueueStatus;
+using shahbaz::platform::hrt_abstime;
 constexpr std::uint64_t kNow = 1000000U;
 
 Input make_input(std::uint64_t now = kNow)
