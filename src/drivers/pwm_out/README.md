@@ -31,7 +31,7 @@ Initialization rejects zero or inconsistent values, including an unspecified fai
 - Disarmed: write `disarmed_us` on all four channels.
 - `lockdown`, `force_failsafe`, or `manual_lockdown`: write `disarmed_us` on all channels.
 - Armed + valid + fresh: accept only a complete four-channel mask and finite values in `[0,1]`; apply the mapped pulses.
-- Armed + stale, future-dated, incomplete, NaN, or Inf command: reject the command, publish an `ActuatorOutputStatus` fault, and do not consume the invalid values. The previous output can persist only for the configured finite `failsafe_hold_us`; after that deadline the driver writes `disarmed_us`. A later valid frame clears the driver fault event.
+- Armed + stale, future-dated, incomplete, NaN, or Inf command: reject the command, publish an `ActuatorOutputStatus` fault, and do not consume the invalid values. The periodic `poll(now, armed)` watchdog detects a stopped publisher even when no new actuator frame arrives. The output integration must call it at a bounded cadence. The previous output can persist only for the configured finite `failsafe_hold_us`; after that deadline the driver writes `disarmed_us`. A later valid frame clears the driver fault event.
 - PWM backend failure: publish a hardware-failure event, attempt the configured disarmed pulse on every channel, and return `HardwareError`.
 
 The `ActuatorOutputStatus` uORB topic is the observable fault path. Commander integrations subscribe to this topic and call `Commander::handle_actuator_output_status()`; a fault is latched as a failsafe request and sets `ActuatorArmed.force_failsafe`. The latch can only be cleared by a clear event while disarmed.

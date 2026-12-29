@@ -193,10 +193,11 @@ public:
 
         if (now < last_command_sample_ ||
             now - last_command_sample_ > config_.max_age_us) {
-            const std::uint64_t deadline =
-                last_command_sample_ > (std::numeric_limits<std::uint64_t>::max() - config_.max_age_us)
+            const std::uint64_t deadline = now < last_command_sample_
+                ? now
+                : (last_command_sample_ > (std::numeric_limits<std::uint64_t>::max() - config_.max_age_us)
                     ? std::numeric_limits<std::uint64_t>::max()
-                    : last_command_sample_ + config_.max_age_us;
+                    : last_command_sample_ + config_.max_age_us);
             if (!fault_active_) {
                 fault_active_ = true;
                 fault_started_at_ = deadline;

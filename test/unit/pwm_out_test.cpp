@@ -254,6 +254,36 @@ TEST(PwmOut, HardwareFailureIsObservableAndAttemptsSafeOutputOnEveryChannel)
     EXPECT_EQ(f.pwm.last_pulse[7U], 900U);
 }
 
+TEST(PwmOut, PollDetectsStoppedPublisherAndExpiresLastOutputWithoutNewUpdate)
+{
+    Fixture f;
+    ASSERT_EQ(f.output.init(), Status::Ok);
+    const auto armed = f.armed_state();
+    const auto motors = f.valid_motors(100U);
+    ASSERT_EQ(f.output.update(motors, armed, 101U), Status::Ok);
+
+    EXPECT_EQ(f.output.poll(120U, armed), Status::Ok);
+    EXPECT_EQ(f.output.poll(121U, armed), Status::Stale);
+    EXPECT_EQ(f.latest_fault().fault, shahbaz::msg::ActuatorOutputFault::StaleCommand);
+    EXPECT_EQ(f.pwm.last_pulse[4U], 1550U);
+
+    EXPECT_EQ(f.output.poll(170U, armed), Status::Stale);
+    EXPECT_EQ(f.pwm.last_pulse[4U], 1550U);
+    EXPECT_EQ(f.output.poll(171U, armed), Status::Stale);
+    for (const std::uint8_t gpio : PwmOut::kGpio) EXPECT_EQ(f.pwm.last_pulse[gpio], 900U);
+}
+
+TEST(PwmOut, PollRequiresAValidCommandBeforeArmedOutput)
+{
+    Fixture f;
+    ASSERT_EQ(f.output.init(), Status::Ok);
+    const auto armed = f.armed_state();
+    EXPECT_EQ(f.output.poll(10U, armed), Status::InvalidCommand);
+    EXPECT_EQ(f.latest_fault().fault, shahbaz::msg::ActuatorOutputFault::InvalidCommand);
+    EXPECT_EQ(f.output.poll(61U, armed), Status::Stale);
+    for (const std::uint8_t gpio : PwmOut::kGpio) EXPECT_EQ(f.pwm.last_pulse[gpio], 900U);
+}
+
 TEST(PwmOut, ConfigureFailureDisablesAllChannelsAndDoesNotInitialize)
 {
     Fixture f;
