@@ -19,6 +19,7 @@ jobs:
       - name: Delete merged head branch
         env:
           BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ -z "${BRANCH_NAME}" ]]; then
