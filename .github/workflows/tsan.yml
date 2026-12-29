@@ -1,4 +1,4 @@
-name: Middleware Sanitizers
+name: Firmware and Middleware CI
 
 on:
   push:
@@ -64,3 +64,42 @@ jobs:
 
       - name: Run middleware concurrency tests
         run: ctest --test-dir build/host-tsan -R "Uorb|WorkQueue|WorkQueueManager|WorkQueueRunner|ModuleBase|Parameters" --output-on-failure --timeout 120
+
+  esp32s3-idf-build:
+    name: ESP32-S3 firmware build (ESP-IDF v5.4.4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build ESP32-S3 firmware
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.4.4
+          target: esp32s3
+          path: .
+          command: idf.py -B build-esp32s3 build
+
+      - name: Verify firmware outputs
+        run: |
+          test -s build-esp32s3/bootloader/bootloader.bin
+          test -s build-esp32s3/partition_table/partition-table.bin
+          test -s build-esp32s3/shahbaz_flight_controller.bin
+          test -s build-esp32s3/shahbaz_flight_controller.elf
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32s3-firmware-${{ github.sha }}
+          path: |
+            build-esp32s3/bootloader/bootloader.bin
+            build-esp32s3/partition_table/partition-table.bin
+            build-esp32s3/shahbaz_flight_controller.bin
+            build-esp32s3/shahbaz_flight_controller.elf
+            build-esp32s3/**/*.map
+          if-no-files-found: error
+          retention-days: 14
