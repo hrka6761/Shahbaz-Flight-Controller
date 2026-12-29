@@ -211,7 +211,7 @@ TEST(WifiLink, RequiresFreshHeartbeatAndExplicitClaimBeforeControl)
     EXPECT_EQ(link.owner_peer_id(), 0U);
 
     receive(link, 10U, make_heartbeat(), 1000100U, callbacks);
-    receive(link, 10U, claim, 1000200U, callbacks);
+    receive(link, 10U, make_claim(), 1000200U, callbacks);
     ASSERT_EQ(capture.ack_count, 2U);
     EXPECT_EQ(capture.acknowledgements[1U].result, MAV_RESULT_ACCEPTED);
     EXPECT_EQ(link.owner_peer_id(), 10U);
