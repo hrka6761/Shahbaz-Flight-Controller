@@ -161,7 +161,7 @@ TEST(MavlinkTelemetryEncoder, MapsDownwardRangeToDistanceSensorCentimeters)
 
     range.range_status = 1U;
     EXPECT_FALSE(MavlinkTelemetryEncoder::distance_sensor(
-        range, MavlinkIdentity{}, message));
+        range, 3457000U, MavlinkIdentity{}, message));
 }
 
 TEST(MavlinkTelemetryEncoder, MapsHygrometerCentiUnits)
@@ -224,7 +224,7 @@ TEST(MavlinkTelemetryEncoder, RejectsInvalidSourceSamplesAndIdentity)
         baro, 1001000U, MavlinkIdentity{}, message));
     baro.valid = false;
     EXPECT_FALSE(MavlinkTelemetryEncoder::scaled_pressure(
-        baro, MavlinkIdentity{}, message));
+        baro, 1001000U, MavlinkIdentity{}, message));
 }
 
 } // namespace
