@@ -85,6 +85,7 @@ public:
             return I2cStatus::Ok;
         }
         if (tx_data[0U] == 0x3BU && length == sample.size()) {
+            ++burst_reads;
             for (std::size_t i = 0U; i < length; ++i) {
                 out[i] = sample[i];
             }
@@ -97,6 +98,7 @@ public:
 
     std::array<RegisterWrite, 16U> writes{};
     std::size_t write_count{0U};
+    std::uint32_t burst_reads{0U};
     std::array<std::uint8_t, 14U> sample{};
     std::uint8_t identity{0x68U};
     I2cStatus next_status{I2cStatus::Ok};
@@ -261,7 +263,10 @@ TEST(MPU6050WorkItem, RoutesDrdyToI2cQueueAndUsesPeriodicFallback)
     ASSERT_EQ(gpio.trigger_isr(12U), GpioStatus::Ok);
     EXPECT_TRUE(imu.data_ready());
     EXPECT_EQ(wakeup.isr_notification_count(), 1U);
+    EXPECT_EQ(bus.burst_reads, 0U);
+    EXPECT_EQ(capture.calls, 0U); // ISR must not perform I2C or publish.
     ASSERT_TRUE(queue.run_one(clock.now()));
+    EXPECT_EQ(bus.burst_reads, 1U);
     EXPECT_FALSE(imu.data_ready());
     EXPECT_EQ(worker.successful_samples(), 1U);
     ASSERT_EQ(capture.calls, 1U);
