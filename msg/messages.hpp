@@ -112,6 +112,9 @@ struct SensorCombined final {
     float accel_integral_dt_s{kInvalidFloat}; ///< Duration represented by acceleration integral, s.
     std::uint8_t valid_flags{0U}; ///< Bit 0 gyro valid, bit 1 accelerometer valid.
     bool valid{false}; ///< False until the payload has been validated.
+    // Appended fields preserve offsets of the original message members.
+    float delta_angle_rad[3U]{kInvalidFloat, kInvalidFloat, kInvalidFloat}; ///< Integrated body-FRD angular increment, rad.
+    float delta_velocity_m_s[3U]{kInvalidFloat, kInvalidFloat, kInvalidFloat}; ///< Integrated body-FRD specific-force increment, m/s.
 };
 
 /** @brief Air data from barometer; altitude is relative to takeoff reference. */

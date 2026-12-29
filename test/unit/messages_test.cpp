@@ -144,6 +144,8 @@ TEST(Messages, AllUnavailableFloatingPointFieldsStartAsNan)
     expect_nan_array(combined.accel_m_s2, 3U);
     expect_nan(combined.gyro_integral_dt_s);
     expect_nan(combined.accel_integral_dt_s);
+    expect_nan_array(combined.delta_angle_rad, 3U);
+    expect_nan_array(combined.delta_velocity_m_s, 3U);
 
     const shahbaz::msg::VehicleAirData air_data{};
     expect_nan(air_data.baro_alt_rel_m);
