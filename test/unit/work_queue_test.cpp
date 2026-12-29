@@ -458,7 +458,7 @@ TEST(WorkQueue, IsrScheduleUsesAtomicPathAndCoalescesRepeatedEvents)
 
     EXPECT_EQ(item.ScheduleNowFromIsr(), WorkQueueStatus::Ok);
     EXPECT_EQ(item.ScheduleNowFromIsr(), WorkQueueStatus::Ok);
-    EXPECT_EQ(wakeup.isr_notification_count(), 2U);
+    EXPECT_EQ(wakeup.isr_notification_count(), 1U);
     EXPECT_FALSE(mutex.is_locked());
 
     EXPECT_TRUE(queue.run_one(clock.now()));
