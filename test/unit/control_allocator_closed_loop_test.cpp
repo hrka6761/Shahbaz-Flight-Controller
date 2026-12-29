@@ -79,7 +79,17 @@ TEST(ControlAllocatorClosedLoop, VerticalAndThreeAxisAttitudePlantTracksAltitude
     // motor's change to 0.02 per update after initialization.
     ControlAllocatorModule allocator_module{allocator, 10.0F, 10000U};
     Plant plant{};
-
+    // Four 2 ms samples model a fixed 8 ms actuator/ESC response delay.
+    std::array<ActuatorMotors, 4U> actuator_delay{};
+    // Message defaults are invalid NaNs; initialize the delayed actuator
+    // history to an explicit, valid zero-command state for startup latency.
+    for (auto& sample : actuator_delay) {
+        sample.valid = true;
+        sample.valid_mask = 0x0FU;
+        for (float& command : sample.control) {
+            command = 0.0F;
+        }
+    }
     constexpr float target_z_m = -1.0F; // One metre climb in NED.
     constexpr float altitude_kp = 4.0F;
     constexpr float altitude_kd = 3.2F;
@@ -103,9 +113,15 @@ TEST(ControlAllocatorClosedLoop, VerticalAndThreeAxisAttitudePlantTracksAltitude
         const float target = time_s < 1.0F ? 0.0F : target_z_m;
 
         // Bounded vertical PD controller in NED. Negative acceleration is up.
-        const float altitude_error = plant.z_m - target;
+        // Deterministic bounded sensor noise makes the controller consume
+        // measurements rather than the exact internal Plant state.
+        const float measured_z = plant.z_m +
+            0.002F * std::sin(static_cast<float>(step) * 0.17F);
+        const float measured_vz = plant.vz_m_s +
+            0.010F * std::sin(static_cast<float>(step) * 0.31F + 0.4F);
+        const float altitude_error = measured_z - target;
         const float az_command = std::clamp(
-            -altitude_kp * altitude_error - altitude_kd * plant.vz_m_s,
+            -altitude_kp * altitude_error - altitude_kd * measured_vz,
             -maximum_commanded_accel, maximum_commanded_accel);
 
         // Compensate the vertical projection of the thrust vector so a small
@@ -121,9 +137,12 @@ TEST(ControlAllocatorClosedLoop, VerticalAndThreeAxisAttitudePlantTracksAltitude
         torque.timestamp_sample = now_us;
         torque.valid = true;
         for (std::size_t axis = 0U; axis < 3U; ++axis) {
+            const float measured_angle = plant.angle_rad[axis] +
+                0.0005F * std::sin(static_cast<float>(step) * (0.11F + 0.03F * static_cast<float>(axis)));
+            const float measured_rate = plant.rate_rad_s[axis] +
+                0.002F * std::sin(static_cast<float>(step) * (0.23F + 0.02F * static_cast<float>(axis)));
             const float requested_nm =
-                -attitude_kp * plant.angle_rad[axis] -
-                attitude_kd * plant.rate_rad_s[axis];
+                -attitude_kp * measured_angle - attitude_kd * measured_rate;
             torque.xyz[axis] = std::clamp(
                 requested_nm / torque_command_scale_nm,
                 -maximum_torque_command, maximum_torque_command);
@@ -172,7 +191,10 @@ TEST(ControlAllocatorClosedLoop, VerticalAndThreeAxisAttitudePlantTracksAltitude
             0.0F,
             (time_s >= 18.0F && time_s < 18.08F) ? -0.015F : 0.0F
         }};
-        plant.step(motors, kDt, gust, disturbance);
+        const std::size_t delay_slot = static_cast<std::size_t>(step % actuator_delay.size());
+        const ActuatorMotors applied_motors = actuator_delay[delay_slot];
+        actuator_delay[delay_slot] = motors;
+        plant.step(applied_motors, kDt, gust, disturbance);
 
         if (time_s >= 1.0F && plant.z_m < target_z_m) {
             maximum_altitude_overshoot_m = std::max(

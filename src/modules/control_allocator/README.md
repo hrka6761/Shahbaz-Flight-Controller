@@ -13,7 +13,7 @@ No physical plant claim is made by unit-level mixer checks. Closed-loop results 
 `test/unit/control_allocator_closed_loop_test.cpp` connects the production
 `ControlAllocatorModule` and Quad-X mixer to a deterministic synthetic Plant.
 The Plant integrates local-NED vertical position/velocity and all three
-body-FRD angular axes using the four motor commands. The controller applies
+body-FRD angular axes using the four delayed motor commands. The controller applies
 bounded vertical PD, attitude PD, the production allocator's motor slew limit,
 and explicit invalid/stale-input rejection.
 
@@ -31,9 +31,12 @@ replaying the previous motor command.
   (u_i in [0,1]); this makes (u_i=0.5) the nominal level-hover point.
 - Maximum normalized axis torque scale: 0.80 N·m; simple linear motor-mix
   projection, diagonal rotational dynamics, and 0.025 N·m/(rad/s) rate damping.
-- Fixed integration step: 2 ms; vertical acceleration includes gravity,
-  thrust-vector vertical projection, and a bounded synthetic gust.
-- Controller gains and disturbance durations are fixed in the test source.
+- Fixed integration step: 2 ms with an explicit 8 ms motor-command/ESC delay.
+- Deterministic measurement noise: ±2 mm position, ±0.01 m/s vertical speed,
+  ±0.5 mrad attitude and ±0.002 rad/s angular rate.
+- Vertical acceleration includes gravity, thrust-vector vertical projection,
+  and a bounded synthetic gust; brief roll/yaw torque disturbances are injected.
+- Controller gains, noise phases and disturbance durations are fixed in source.
   These are regression fixtures, not identified airframe or ESC parameters.
 
 This is a deliberately transparent vertical-plus-three-axis-attitude test
