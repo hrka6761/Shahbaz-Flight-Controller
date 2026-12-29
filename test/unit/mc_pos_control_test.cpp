@@ -330,6 +330,74 @@ TEST(PositionControlModule, DisarmedAndStaleEkfPublishInvalidSetpoints) {
     clock.advance_us(150);ASSERT_TRUE(queue.run_one(clock.now()));EXPECT_FALSE(m.last_update_valid());
     ASSERT_EQ(to.copy(thrust,gen),shahbaz::middleware::uorb::TopicStatus::Ok);EXPECT_FALSE(thrust.valid);
 }
+TEST(PositionControlModule, ExplicitUpwardTrajectoryStartsTakeoffRampWithoutManualMode) {
+    HostMutex data, callbacks, queue_mutex;
+    FakeClock clock;
+    clock.advance_us(1000000U);
+    WorkQueue queue{queue_mutex};
+    Topic<VehicleLocalPosition> pos{shahbaz::msg::TopicId::VehicleLocalPosition, data, callbacks};
+    Topic<TrajectorySetpoint> traj{shahbaz::msg::TopicId::TrajectorySetpoint, data, callbacks};
+    Topic<ActuatorArmed> arm{shahbaz::msg::TopicId::ActuatorArmed, data, callbacks};
+    Topic<VehicleLandDetected> ld{shahbaz::msg::TopicId::VehicleLandDetected, data, callbacks};
+    Topic<VehicleControlMode> md{shahbaz::msg::TopicId::VehicleControlMode, data, callbacks};
+    Topic<ControlAllocatorStatus> al{shahbaz::msg::TopicId::ControlAllocatorStatus, data, callbacks};
+    Topic<VehicleAttitudeSetpoint> ao{shahbaz::msg::TopicId::VehicleAttitudeSetpoint, data, callbacks};
+    Topic<VehicleThrustSetpoint> to{shahbaz::msg::TopicId::VehicleThrustSetpoint, data, callbacks};
+
+    PositionControlModuleConfig cfg{};
+    cfg.controller.ki_vz = 0.0F; // Isolate the takeoff ramp from integral buildup.
+    cfg.takeoff.spoolup_us = 100000U;
+    cfg.takeoff.rampup_us = 200000U;
+    cfg.maximum_control_dt_us = 150000U;
+    cfg.maximum_trajectory_age_us = 200000U;
+    cfg.maximum_land_age_us = 200000U;
+    cfg.maximum_arm_mode_age_us = 200000U;
+    cfg.maximum_allocator_age_us = 200000U;
+    cfg.controller.maximum_position_age_us = 200000U;
+
+    PositionControlModule m{queue, &fake_now, &clock,
+        pos, traj, arm, ld, md, al, ao, to, cfg};
+    ASSERT_TRUE(m.ready());
+    ASSERT_EQ(m.start(), WorkQueueStatus::Ok);
+    ASSERT_TRUE(queue.run_one(clock.now()));
+
+    auto publish_takeoff_epoch = [&](const std::uint64_t time_us) {
+        if (time_us > clock.now()) {
+            clock.advance_us(time_us - clock.now());
+        }
+        // Explicit takeoff is represented by a rising NED z target. The
+        // regular manual and auto-takeoff control-mode flags are both false.
+        (void)traj.publish(trajectory(time_us, -0.5F));
+        (void)arm.publish(armed(time_us, true));
+        (void)ld.publish(land(time_us, true));
+        (void)md.publish(mode(time_us, true, false, false));
+        (void)al.publish(allocation(time_us));
+        (void)pos.publish(position(time_us, 0.0F, 0.0F));
+        ASSERT_TRUE(queue.run_one(clock.now()));
+    };
+
+    const std::uint64_t start = clock.now();
+    publish_takeoff_epoch(start);
+    VehicleThrustSetpoint thrust{};
+    std::uint64_t generation = 0U;
+    ASSERT_EQ(to.copy(thrust, generation), shahbaz::middleware::uorb::TopicStatus::Ok);
+    EXPECT_NEAR(magnitude(thrust), 0.0F, 1.0e-6F);
+
+    publish_takeoff_epoch(start + 100000U); // Spoolup -> ReadyForTakeoff.
+    ASSERT_EQ(to.copy(thrust, generation), shahbaz::middleware::uorb::TopicStatus::Ok);
+    EXPECT_NEAR(magnitude(thrust), 0.0F, 1.0e-6F);
+
+    publish_takeoff_epoch(start + 200000U); // Ready -> Rampup.
+    publish_takeoff_epoch(start + 300000U); // Smoothstep ramp reaches 50%.
+    ASSERT_TRUE(m.last_update_valid());
+    ASSERT_EQ(to.copy(thrust, generation), shahbaz::middleware::uorb::TopicStatus::Ok);
+    EXPECT_NEAR(magnitude(thrust), 0.3125F, 1.0e-4F);
+
+    publish_takeoff_epoch(start + 400000U); // Rampup -> Flight.
+    ASSERT_EQ(to.copy(thrust, generation), shahbaz::middleware::uorb::TopicStatus::Ok);
+    EXPECT_NEAR(magnitude(thrust), 0.625F, 1.0e-4F);
+}
+
 TEST(PositionControlModule, AlreadyAirborneStartupDoesNotHoldCollectiveAtZero) {
     HostMutex data, callbacks, queue_mutex;
     FakeClock clock;

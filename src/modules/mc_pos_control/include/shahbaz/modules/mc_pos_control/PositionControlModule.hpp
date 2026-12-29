@@ -208,14 +208,16 @@ public:
                 dt = static_cast<float>(now - previous_update_us_) * 1.0e-6F;
             }
 
-            const bool upward_manual = mode_sample_.manual_enabled &&
-                ((std::isfinite(trajectory_sample_.vz_m_s) &&
-                  trajectory_sample_.vz_m_s < -config_.takeoff_speed_threshold_m_s) ||
-                 (position_sample_.z_valid && std::isfinite(trajectory_sample_.z_m) &&
-                  trajectory_sample_.z_m <
-                      position_sample_.z_m - config_.takeoff_altitude_threshold_m));
+            const bool upward_trajectory_request =
+                (std::isfinite(trajectory_sample_.vz_m_s) &&
+                 trajectory_sample_.vz_m_s < -config_.takeoff_speed_threshold_m_s) ||
+                (position_sample_.z_valid && std::isfinite(trajectory_sample_.z_m) &&
+                 trajectory_sample_.z_m <
+                     position_sample_.z_m - config_.takeoff_altitude_threshold_m);
+            // FlightModeManager's explicit Takeoff task publishes an upward
+            // trajectory even when the manual control loop is disabled.
             const bool takeoff_request =
-                mode_sample_.auto_takeoff_enabled || upward_manual;
+                mode_sample_.auto_takeoff_enabled || upward_trajectory_request;
             const bool on_ground = land_sample_.ground_contact || land_sample_.landed;
             (void)takeoff_.update(true, takeoff_request, on_ground, now);
 

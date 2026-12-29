@@ -77,6 +77,8 @@ public:
         const auto f=failsafe_.update(i); status_.failsafe=f.state!=FailsafeState::Normal || actuator_fault_latched_;
         if(f.state==FailsafeState::CommsLostHold) status_.nav_state=msg::NavState::CommsLostHold;
         if(f.state==FailsafeState::LandAfterTimeout||f.state==FailsafeState::BaroFailureDescend||f.state==FailsafeState::TofFinalLand) status_.nav_state=msg::NavState::Landing;
+        // A successful explicit takeover returns navigation to manual control.
+        if(f.state==FailsafeState::Normal && status_.nav_state==msg::NavState::CommsLostHold) status_.nav_state=msg::NavState::Manual;
         if(armed_.armed){if(i.landed){if(flying_){status_.flight_time_ms=static_cast<std::uint32_t>((i.now-flight_start_)/1000U);flying_=false;}if(status_.nav_state==msg::NavState::Landing)disarm(i.now);}else if(!flying_){flying_=true;flight_start_=i.now;status_.flight_time_ms=0;}else status_.flight_time_ms=static_cast<std::uint32_t>((i.now-flight_start_)/1000U);}
         status_.timestamp=i.now;status_.timestamp_sample=i.now;status_.valid=true;
     }

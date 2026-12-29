@@ -93,3 +93,26 @@ TEST(Commander, ActuatorOutputFaultIsLatchedAndRequestsFailsafe)
     EXPECT_FALSE(commander.armed().force_failsafe);
     EXPECT_FALSE(commander.status().failsafe);
 }
+
+
+TEST(CommanderFailsafe, AcceptedTakeoverReturnsNavStateToManual)
+{
+    Commander commander;
+    HealthResult healthy{};
+    ASSERT_TRUE(commander.arm(healthy, 10U));
+
+    FailsafeInput input{};
+    input.now = 3000001U;
+    commander.tick(input);
+    ASSERT_EQ(commander.failsafe_state(), FailsafeState::CommsLostHold);
+    ASSERT_EQ(commander.status().nav_state, shahbaz::msg::NavState::CommsLostHold);
+
+    input.now += 1000U;
+    input.heartbeat_valid = true;
+    input.takeover = true;
+    input.fresh_command = true;
+    commander.tick(input);
+    EXPECT_EQ(commander.failsafe_state(), FailsafeState::Normal);
+    EXPECT_FALSE(commander.status().failsafe);
+    EXPECT_EQ(commander.status().nav_state, shahbaz::msg::NavState::Manual);
+}
