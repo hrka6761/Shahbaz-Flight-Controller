@@ -150,7 +150,64 @@ public:
         }
 
         last_pulses_ = pulses;
+        last_command_sample_ = motors.timestamp_sample;
+        has_valid_command_ = true;
         clear_fault_latch(now);
+        return Status::Ok;
+    }
+
+    /**
+     * @brief Periodic watchdog called even when no new actuator message arrives.
+     *
+     * The output integration must call poll at a bounded cadence. It detects a
+     * stopped publisher and expires the last accepted command independently of update().
+     */
+    [[nodiscard]] Status poll(
+        const std::uint64_t now,
+        const msg::ActuatorArmed& armed) noexcept
+    {
+        if (!initialized_) return Status::NotInitialized;
+        if (!armed.valid || !armed.armed) {
+            has_valid_command_ = false;
+            clear_fault_latch(now);
+            return write_safe_state(Status::Disarmed, now);
+        }
+        if (armed.lockdown || armed.force_failsafe || armed.manual_lockdown) {
+            has_valid_command_ = false;
+            clear_fault_latch(now);
+            return write_safe_state(Status::Lockdown, now);
+        }
+
+        if (fault_active_) {
+            if (now < fault_started_at_ ||
+                now - fault_started_at_ > config_.failsafe_hold_us) {
+                return write_safe_state(Status::Stale, now);
+            }
+            return Status::Stale;
+        }
+
+        if (!has_valid_command_) {
+            handle_armed_fault(msg::ActuatorOutputFault::InvalidCommand, now);
+            return Status::InvalidCommand;
+        }
+
+        if (now < last_command_sample_ ||
+            now - last_command_sample_ > config_.max_age_us) {
+            const std::uint64_t deadline =
+                last_command_sample_ > (std::numeric_limits<std::uint64_t>::max() - config_.max_age_us)
+                    ? std::numeric_limits<std::uint64_t>::max()
+                    : last_command_sample_ + config_.max_age_us;
+            if (!fault_active_) {
+                fault_active_ = true;
+                fault_started_at_ = deadline;
+                publish_fault(msg::ActuatorOutputFault::StaleCommand, kAllChannels, now);
+            }
+            if (now < fault_started_at_ ||
+                now - fault_started_at_ > config_.failsafe_hold_us) {
+                return write_safe_state(Status::Stale, now);
+            }
+            return Status::Stale;
+        }
         return Status::Ok;
     }
 
@@ -264,9 +321,11 @@ private:
     Config config_;
     std::array<std::uint16_t, 4U> last_pulses_{};
     std::uint64_t fault_started_at_{0U};
+    std::uint64_t last_command_sample_{0U};
     std::uint32_t error_count_{0U};
     bool initialized_{false};
     bool fault_active_{false};
+    bool has_valid_command_{false};
 };
 
 } // namespace shahbaz::drivers::pwm_out
