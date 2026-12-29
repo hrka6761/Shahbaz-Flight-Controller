@@ -40,7 +40,19 @@ ctest --test-dir build --output-on-failure
 
 ASan و UBSan با GCC/Clang فعال می‌شوند. جزئیات و محدودیت MSVC در [`cmake/README.md`](cmake/README.md) آمده است.
 
-برای هدف سخت‌افزاری، ESP-IDF 5.4.4 را فعال کنید و از ریشه پروژه `idf.py set-target esp32s3` و سپس `idf.py build` را اجرا کنید. تنظیمات حافظه در `boards/esp32s3_n16r8/sdkconfig.defaults` است؛ این پروفایل فعلاً برای N8R2 فهرست‌شده تنظیم شده، اما پیش از هرگونه فلش باید نوشته ماژول فیزیکی تأیید شود.
+### CI خودکار در GitHub
+
+Workflow با نام **Firmware and Middleware CI** به‌صورت خودکار روی هر Push به `main` و هر Pull Request به `main` اجرا می‌شود و از صفحهٔ GitHub Actions نیز قابل اجرای دستی است. این Workflow سه مسیر را اجرا می‌کند:
+
+- ساخت و اجرای تمام تست‌های Host با ASan و UBSan؛
+- ساخت و اجرای تست‌های هم‌زمانی middleware با TSan؛
+- Cross-Compile فریمور ESP32-S3 با ESP-IDF نسخهٔ 5.4.4.
+
+خروجی‌های firmware به‌عنوان Artifact برای ۱۴ روز نگه‌داری می‌شوند. این فرایند فقط Build می‌کند و **هیچ‌وقت برد را Flash نمی‌کند**. برای اجرای آن به نصب ابزارهای Build یا ESP-IDF روی ویندوز نیازی نیست؛ تست‌های HIL و تأیید الکتریکی همچنان به برد فیزیکی نیاز دارند.
+
+برای اجرای دستی به [GitHub Actions](https://github.com/hrka6761/Shahbaz-Flight-Controller/actions) بروید و Workflow مربوط به **Firmware and Middleware CI** را روی شاخهٔ `main` اجرا کنید.
+
+برای هدف سخت‌افزاری محلی، ESP-IDF 5.4.4 را فعال کنید و از ریشه پروژه `idf.py set-target esp32s3` و سپس `idf.py build` را اجرا کنید. تنظیمات حافظه در `boards/esp32s3_n16r8/sdkconfig.defaults` است؛ این پروفایل فعلاً برای N8R2 فهرست‌شده تنظیم شده، اما پیش از هرگونه فلش باید نوشته ماژول فیزیکی تأیید شود.
 
 ## مستندات
 
