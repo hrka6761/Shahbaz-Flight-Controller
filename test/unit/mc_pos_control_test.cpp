@@ -345,6 +345,7 @@ TEST(PositionControlModule, ExplicitUpwardTrajectoryStartsTakeoffRampWithoutManu
     Topic<VehicleThrustSetpoint> to{shahbaz::msg::TopicId::VehicleThrustSetpoint, data, callbacks};
 
     PositionControlModuleConfig cfg{};
+    cfg.controller.ki_vz = 0.0F; // Isolate the takeoff ramp from integral buildup.
     cfg.takeoff.spoolup_us = 100000U;
     cfg.takeoff.rampup_us = 200000U;
     cfg.maximum_control_dt_us = 150000U;
