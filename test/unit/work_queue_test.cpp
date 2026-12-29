@@ -524,8 +524,14 @@ TEST(WorkQueue, IsrNotificationFailureLeavesWorkForPeriodicFallback)
     OneShotFailNotify wakeup;
     Probe item{queue, clock};
 
+    // The periodic deadline is already in place before the ISR notification fails.
+    ASSERT_EQ(item.ScheduleOnInterval(1000U), WorkQueueStatus::Ok);
     ASSERT_EQ(queue.attach_wakeup(wakeup), WorkQueueStatus::Ok);
     EXPECT_EQ(item.ScheduleNowFromIsr(), WorkQueueStatus::WakeFailed);
+    EXPECT_EQ(queue.size(), 1U);
+
+    clock.advance_us(1000U);
     EXPECT_TRUE(queue.run_one(clock.now()));
     EXPECT_EQ(item.runs, 1U);
+    EXPECT_EQ(queue.size(), 1U); // The fallback interval remains armed.
 }
