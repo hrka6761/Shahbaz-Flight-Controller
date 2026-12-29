@@ -131,7 +131,7 @@ float rate_norm(const VehicleRatesSetpoint& rates) noexcept
 TEST(McAttControl, TwentyDegreeRollErrorProducesSameDirectionRate)
 {
     Config config{};
-    config.reference_frequency = 0.01F; // Keep the shaped reference near its initial attitude.
+    config.reference_frequency = 100.0F; // Keep the shaped reference near its initial attitude.
     config.rate_limit = 5.0F;
     AttitudeControl controller{config};
 
@@ -151,7 +151,7 @@ TEST(McAttControl, LargeYawErrorDoesNotReduceTiltControlAuthority)
 {
     Config no_yaw{};
     no_yaw.yaw_weight = 0.0F;
-    no_yaw.reference_frequency = 0.01F;
+    no_yaw.reference_frequency = 100.0F;
     no_yaw.rate_limit = 10.0F;
     Config weighted_yaw = no_yaw;
     weighted_yaw.yaw_weight = 0.8F;
@@ -179,7 +179,7 @@ TEST(McAttControl, LargeYawErrorDoesNotReduceTiltControlAuthority)
 TEST(McAttControl, EquivalentQuaternionSignsHaveIdenticalRates)
 {
     Config config{};
-    config.reference_frequency = 0.01F;
+    config.reference_frequency = 100.0F;
     config.rate_limit = 4.0F;
     AttitudeControl positive{config};
     AttitudeControl negative{config};
@@ -217,7 +217,7 @@ TEST(McAttControl, EquivalentQuaternionSignsHaveIdenticalRates)
 TEST(McAttControl, TotalRateRemainsWithinConfiguredLimit)
 {
     Config config{};
-    config.reference_frequency = 0.01F;
+    config.reference_frequency = 100.0F;
     config.kp = 30.0F;
     config.rate_limit = 1.0F;
     AttitudeControl controller{config};
@@ -235,7 +235,7 @@ TEST(McAttControl, TotalRateRemainsWithinConfiguredLimit)
 TEST(McAttControl, InvalidQuaternionRejectsWithoutChangingReference)
 {
     Config config{};
-    config.reference_frequency = 0.01F;
+    config.reference_frequency = 100.0F;
     AttitudeControl controller{config};
     VehicleRatesSetpoint rates{};
 
@@ -282,7 +282,7 @@ TEST(McAttControl, NonFiniteYawFeedForwardCannotPoisonRates)
 TEST(McAttControl, AntiparallelBodyDownAxisHasFiniteShortestTiltRotation)
 {
     Config config{};
-    config.reference_frequency = 0.01F;
+    config.reference_frequency = 100.0F;
     config.rate_limit = 5.0F;
     AttitudeControl controller{config};
     VehicleRatesSetpoint rates{};
@@ -327,7 +327,7 @@ TEST(McAttControl, ReferenceModelMovesSmoothlyAndHonorsRateLimit)
 TEST(McAttControl, EstimatorResetDeltaIsAppliedOnlyOncePerResetEvent)
 {
     Config config{};
-    config.reference_frequency = 0.01F;
+    config.reference_frequency = 100.0F;
     AttitudeControl controller{config};
     VehicleRatesSetpoint rates{};
 
@@ -361,7 +361,7 @@ TEST(McAttControl, EstimatorResetDeltaIsAppliedOnlyOncePerResetEvent)
 TEST(McAttControl, YawErrorIsRelativeToInitialAttitudeNotGeographicNorth)
 {
     Config config{};
-    config.reference_frequency = 0.01F;
+    config.reference_frequency = 100.0F;
     config.yaw_weight = 1.0F;
     AttitudeControl controller{config};
     const Quatf initial_heading = Quatf::from_euler(0.0F, 0.0F, radians(25.0F));
@@ -414,7 +414,7 @@ TEST(AttitudeControlModule, CallbackPublishesRateSetpointOnlyForArmedAttitudeMod
         shahbaz::msg::TopicId::VehicleRatesSetpoint, topic_data_mutex, topic_callback_mutex};
 
     AttitudeControlModuleConfig config{};
-    config.controller.reference_frequency = 0.01F;
+    config.controller.reference_frequency = 100.0F;
     config.update_interval_us = 4000U;
     AttitudeControlModule module{
         queue, &fake_now, &clock,
@@ -553,7 +553,7 @@ TEST(AttitudeControlModule, InvalidTargetProducesInvalidRatesAndRecovers)
         shahbaz::msg::TopicId::VehicleRatesSetpoint, topic_data_mutex, topic_callback_mutex};
 
     AttitudeControlModuleConfig config{};
-    config.controller.reference_frequency = 0.01F;
+    config.controller.reference_frequency = 100.0F;
     AttitudeControlModule module{
         queue, &fake_now, &clock,
         attitude_topic, setpoint_topic, armed_topic, mode_topic, rates_topic, config};
