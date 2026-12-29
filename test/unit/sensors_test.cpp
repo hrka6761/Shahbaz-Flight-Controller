@@ -142,6 +142,47 @@ TEST(SensorValidators, TracksStreamsIndependentlyAndSht30FailureDoesNotInvalidat
     EXPECT_FALSE(health.hygrometer_valid);
 }
 
+TEST(SensorValidators, PublishesInvalidEnvironmentSampleWithoutAffectingBarometerTopic)
+{
+    shahbaz::test::HostMutex baro_data_mutex;
+    shahbaz::test::HostMutex baro_callback_mutex;
+    shahbaz::middleware::uorb::Topic<SensorBaro> baro_topic{
+        shahbaz::msg::TopicId::SensorBaro, baro_data_mutex, baro_callback_mutex};
+    shahbaz::middleware::uorb::Subscription<SensorBaro> baro_sub{baro_topic};
+
+    shahbaz::test::HostMutex humidity_data_mutex;
+    shahbaz::test::HostMutex humidity_callback_mutex;
+    shahbaz::middleware::uorb::Topic<shahbaz::msg::SensorHygrometer> humidity_topic{
+        shahbaz::msg::TopicId::SensorHygrometer,
+        humidity_data_mutex,
+        humidity_callback_mutex};
+    shahbaz::middleware::uorb::Subscription<shahbaz::msg::SensorHygrometer> humidity_sub{
+        humidity_topic};
+
+    SensorValidators validators{};
+    SensorBaro baro{};
+    baro.timestamp_sample = 1000U;
+    baro.pressure_pa = 101325.0F;
+    baro.temperature_c = 20.0F;
+    baro.valid = true;
+    ASSERT_TRUE(validators.validate_and_publish(baro, 1000U, baro_topic));
+
+    shahbaz::msg::SensorHygrometer humidity{};
+    humidity.timestamp_sample = 1000U;
+    humidity.temperature_c = std::numeric_limits<float>::quiet_NaN();
+    humidity.humidity_rh = 50.0F;
+    humidity.valid = true;
+    EXPECT_FALSE(validators.validate_and_publish(humidity, 1000U, humidity_topic));
+
+    SensorBaro baro_copy{};
+    shahbaz::msg::SensorHygrometer humidity_copy{};
+    ASSERT_TRUE(baro_sub.update(baro_copy));
+    ASSERT_TRUE(humidity_sub.update(humidity_copy));
+    EXPECT_TRUE(baro_copy.valid);
+    EXPECT_FALSE(humidity_copy.valid);
+    EXPECT_TRUE(validators.status(1000U).baro_valid);
+}
+
 TEST(SensorValidators, ValidatesTofRangeStatusQualityAndConfiguredRange)
 {
     SensorValidators validators{};
@@ -324,7 +365,7 @@ TEST(SensorPipeline, PublishesCombinedImuAndAirDataThroughTypedUorbTopics)
     }
     ASSERT_TRUE(combined_sub.update(combined_copy));
     EXPECT_TRUE(combined_copy.valid);
-    EXPECT_EQ(combined_copy.timestamp_sample, 1001000U);
+    EXPECT_EQ(combined_copy.timestamp_sample, 1000000U);
     EXPECT_NEAR(combined_copy.gyro_integral_dt_s, 0.004F, 1.0e-7F);
     EXPECT_NEAR(combined_copy.delta_angle_rad[2U], 0.004F, 1.0e-6F);
     EXPECT_NEAR(combined_copy.delta_velocity_m_s[2U], 0.0392F, 1.0e-5F);

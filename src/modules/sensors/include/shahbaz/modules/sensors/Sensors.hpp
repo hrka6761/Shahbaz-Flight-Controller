@@ -151,9 +151,31 @@ struct SensorHealthStatus final {
  * Accelerometer and gyro have separate state. Barometer pressure/temperature,
  * distance and SHT30 data cannot overwrite or invalidate one another.
  */
+struct SensorValidatorsConfig final {
+    DataValidatorConfig accelerometer{250000U, 250000U, 1.0e-3F};
+    DataValidatorConfig gyroscope{250000U, 250000U, 1.0e-4F};
+    DataValidatorConfig barometer{250000U, 250000U, 0.1F};
+    DataValidatorConfig distance{250000U, 250000U, 1.0e-3F};
+    DataValidatorConfig hygrometer{250000U, 250000U, 1.0e-2F};
+};
+
+/**
+ * @brief Runs independent health checks for every sensor stream.
+ *
+ * Tolerances are per sensor type because their units and quantization differ.
+ * Callers may override the defaults using SensorValidatorsConfig.
+ */
 class SensorValidators final {
 public:
-    explicit SensorValidators(DataValidatorConfig config = {}) noexcept
+    explicit SensorValidators(SensorValidatorsConfig config = {}) noexcept
+        : accel_(config.accelerometer), gyro_(config.gyroscope),
+          baro_(config.barometer), distance_(config.distance),
+          hygrometer_(config.hygrometer)
+    {
+    }
+
+    /** @brief Compatibility/testing constructor that applies one policy to all streams. */
+    explicit SensorValidators(const DataValidatorConfig config) noexcept
         : accel_(config), gyro_(config), baro_(config),
           distance_(config), hygrometer_(config)
     {
@@ -221,6 +243,22 @@ public:
                               sample.timestamp_sample, now_us);
         if (!sample.valid) hygrometer_.invalidate();
         return sample.valid;
+    }
+
+    /**
+     * @brief Validates and publishes the updated sample, including valid=false on rejection.
+     *
+     * The message type selects the independent validator overload at compile time.
+     */
+    template <typename Message>
+    [[nodiscard]] bool validate_and_publish(
+        Message& sample,
+        const std::uint64_t now_us,
+        middleware::uorb::Topic<Message>& topic) noexcept
+    {
+        const bool valid = validate(sample, now_us);
+        (void)topic.publish(sample);
+        return valid;
     }
 
     [[nodiscard]] SensorHealthStatus status(const std::uint64_t now_us) const noexcept

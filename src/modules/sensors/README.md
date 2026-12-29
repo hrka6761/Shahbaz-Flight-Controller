@@ -22,11 +22,14 @@ are passed to the generic processing classes here.
 ## Validation limits
 
 Default `DataValidatorConfig` uses a 250 ms sample-age limit and a 250 ms
-unchanged-value timeout, both strictly exclusive at the limit. The timeout is
-configurable per validator so slower environmental streams can use a documented
-sensor-appropriate policy. Each validator has fixed storage and no heap use.
+unchanged-value timeout, both strictly exclusive at the limit. `SensorValidatorsConfig`
+provides separate value tolerances for accelerometer, gyro, barometer, ToF and
+hygrometer streams because their units and quantization differ. Both timeout and
+tolerance are configurable per stream. Each validator has fixed storage and no heap use.
 `SensorValidators::status(now)` can be called periodically even when a
 sensor stops publishing; the stream then becomes unhealthy from freshness alone.
+`validate_and_publish()` writes the updated sample to its own typed uORB topic,
+including `valid=false` when validation rejects the input.
 
 The built-in broad value limits cover a +/-16 g accelerometer, +/-2000 deg/s
 gyro, MS5611 pressure/temperature, VL53L0X configured min/max range and SHT30
