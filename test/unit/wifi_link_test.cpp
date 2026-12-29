@@ -212,17 +212,91 @@ TEST(WifiLinkHandshake, ReusesWifiPassphraseAndAuthenticatesBothTranscriptSides)
         fixture.challenge.device_id, wrong_device_key));
 }
 
+TEST(WifiLinkHandshake, EncodesChallengeAndCompletesOnlyWithValidClientProof)
+{
+    constexpr std::array<std::uint8_t, 6U> device{{9U,8U,7U,6U,5U,4U}};
+    constexpr std::uint8_t passphrase[] = "flight-controller-wifi";
+    std::array<std::uint8_t, kSha256Size> pairing_key{};
+    ASSERT_TRUE(PairingKey::derive_from_wifi_passphrase(
+        passphrase, sizeof(passphrase) - 1U, device, pairing_key));
+
+    DeterministicRandom random;
+    SessionManager sessions;
+    HmacAuthenticator authenticator;
+    WifiLinkHandshakeServer server(
+        random, device, pairing_key, sessions, authenticator);
+    std::array<std::uint8_t, HandshakeCodec::kChallengeSize> challenge_frame{};
+    ASSERT_TRUE(server.begin(challenge_frame.data(), challenge_frame.size()));
+
+    AuthChallenge challenge{};
+    ASSERT_TRUE(HandshakeCodec::decode_challenge(
+        challenge_frame.data(), challenge_frame.size(), challenge));
+    AuthResponse response{};
+    response.client_id = 77U;
+    response.client_nonce.fill(0x5AU);
+    ASSERT_TRUE(SessionHandshake::build_client_proof(
+        pairing_key, challenge, response.client_id,
+        response.client_nonce, response.client_proof));
+
+    std::array<std::uint8_t, HandshakeCodec::kResponseSize> response_frame{};
+    ASSERT_TRUE(HandshakeCodec::encode_response(
+        response, response_frame.data(), response_frame.size()));
+    std::array<std::uint8_t, HandshakeCodec::kServerProofSize> proof_frame{};
+    ASSERT_TRUE(server.complete(
+        response_frame.data(), response_frame.size(),
+        proof_frame.data(), proof_frame.size()));
+
+    std::uint32_t session_id = 0U;
+    std::array<std::uint8_t, kSha256Size> server_proof{};
+    ASSERT_TRUE(HandshakeCodec::decode_server_proof(
+        proof_frame.data(), proof_frame.size(), session_id, server_proof));
+    EXPECT_EQ(session_id, challenge.session_id);
+    EXPECT_TRUE(sessions.owns(response.client_id, session_id));
+    EXPECT_TRUE(authenticator.valid());
+
+    std::array<std::uint8_t, kSha256Size> client_session_key{};
+    std::array<std::uint8_t, kSha256Size> expected_server_proof{};
+    ASSERT_TRUE(SessionHandshake::verify_client(
+        pairing_key, challenge, response,
+        client_session_key, expected_server_proof));
+    EXPECT_TRUE(SessionHandshake::verify_server(
+        client_session_key, challenge, response, server_proof));
+    EXPECT_EQ(server_proof, expected_server_proof);
+
+    SessionManager rejected_sessions;
+    HmacAuthenticator rejected_authenticator;
+    DeterministicRandom rejected_random;
+    WifiLinkHandshakeServer rejected_server(
+        rejected_random, device, pairing_key,
+        rejected_sessions, rejected_authenticator);
+    ASSERT_TRUE(rejected_server.begin(
+        challenge_frame.data(), challenge_frame.size()));
+    ASSERT_TRUE(HandshakeCodec::decode_challenge(
+        challenge_frame.data(), challenge_frame.size(), challenge));
+    response.client_proof[0] ^= 0x01U;
+    ASSERT_TRUE(HandshakeCodec::encode_response(
+        response, response_frame.data(), response_frame.size()));
+    EXPECT_FALSE(rejected_server.complete(
+        response_frame.data(), response_frame.size(),
+        proof_frame.data(), proof_frame.size()));
+    EXPECT_EQ(rejected_sessions.owner(), 0U);
+    EXPECT_FALSE(rejected_authenticator.valid());
+}
+
 TEST(WifiLinkSession, EnforcesSingleOwnerAndWrapSafeReplayProtection)
 {
     SessionFixture fixture;
     ASSERT_TRUE(fixture.valid);
     SessionManager sessions;
-    HmacAuthenticator authenticator(fixture.session_key);
-    ASSERT_TRUE(sessions.acquire(
-        fixture.response.client_id, fixture.challenge.session_id, true));
-    EXPECT_FALSE(sessions.acquire(43U, fixture.challenge.session_id, true));
-    EXPECT_FALSE(sessions.acquire(
-        fixture.response.client_id, fixture.challenge.session_id + 1U, true));
+    HmacAuthenticator authenticator;
+    std::array<std::uint8_t, kSha256Size> server_proof{};
+    ASSERT_TRUE(SessionHandshake::establish(
+        fixture.pairing_key, fixture.challenge, fixture.response,
+        sessions, authenticator, server_proof));
+    EXPECT_EQ(server_proof, fixture.server_proof);
+    EXPECT_FALSE(SessionHandshake::establish(
+        fixture.pairing_key, fixture.challenge, fixture.response,
+        sessions, authenticator, server_proof));
 
     ProtocolCodec sender(sessions, authenticator);
     ProtocolCodec receiver(sessions, authenticator);
@@ -322,15 +396,20 @@ TEST(WifiLinkTelemetry, CarriesExplicitValidityFlagsAndRejectsNonFiniteValidData
     telemetry.accel_valid = false;
     EXPECT_TRUE(TelemetryCodec::encode(telemetry, wire.data(), wire.size()));
     EXPECT_EQ(TelemetryCodec::validity_flags(wire.data(), wire.size()), 0x00F7U);
+    telemetry.distance_valid = true;
+    telemetry.distance_m = 100.0F; // Exceeds the uint16 millimetre field.
+    EXPECT_FALSE(TelemetryCodec::encode(telemetry, wire.data(), wire.size()));
 }
 
 TEST(WifiLinkEndpoint, MockTransportPublishesOnlyAuthenticatedHeartbeatAndCommands)
 {
     SessionFixture fixture;
     SessionManager sessions;
-    ASSERT_TRUE(sessions.acquire(
-        fixture.response.client_id, fixture.challenge.session_id, true));
-    HmacAuthenticator authenticator(fixture.session_key);
+    HmacAuthenticator authenticator;
+    std::array<std::uint8_t, kSha256Size> server_proof{};
+    ASSERT_TRUE(SessionHandshake::establish(
+        fixture.pairing_key, fixture.challenge, fixture.response,
+        sessions, authenticator, server_proof));
     ProtocolCodec sender(sessions, authenticator);
     ProtocolCodec receiver(sessions, authenticator);
     HeartbeatMonitor heartbeat(100000U);
@@ -390,6 +469,8 @@ TEST(WifiLinkEndpoint, MockTransportPublishesOnlyAuthenticatedHeartbeatAndComman
     EXPECT_EQ(endpoint.poll(5000U), Status::Disconnected);
     EXPECT_FALSE(publisher.link.connected);
     EXPECT_EQ(publisher.link.active_client_id, 0U);
+    EXPECT_EQ(sessions.owner(), 0U);
+    EXPECT_FALSE(authenticator.valid());
 }
 
 TEST(WifiLinkHeartbeat, ExpiresAndClassifiesRssi)

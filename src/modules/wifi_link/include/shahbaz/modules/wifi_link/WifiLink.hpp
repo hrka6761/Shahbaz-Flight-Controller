@@ -247,6 +247,101 @@ struct AuthResponse final {
     std::array<std::uint8_t, kSha256Size> client_proof{};
 };
 
+class SessionManager;
+class HmacAuthenticator;
+
+/** @brief Fixed, versioned handshake framing; integers use network byte order. */
+class HandshakeCodec final {
+public:
+    static constexpr std::size_t kChallengeSize = 46U;
+    static constexpr std::size_t kResponseSize = 56U;
+    static constexpr std::size_t kServerProofSize = 40U;
+
+    [[nodiscard]] static bool encode_challenge(
+        const AuthChallenge& value, std::uint8_t* output,
+        const std::size_t capacity) noexcept
+    {
+        if (output == nullptr || capacity < kChallengeSize ||
+            value.session_id == 0U) return false;
+        output[0] = 0x53U; output[1] = 0x48U; output[2] = 1U; output[3] = 1U;
+        std::copy(value.device_id.begin(), value.device_id.end(), output + 4U);
+        std::copy(value.boot_nonce.begin(), value.boot_nonce.end(), output + 10U);
+        std::copy(value.server_nonce.begin(), value.server_nonce.end(), output + 26U);
+        detail::put_u32(output + 42U, value.session_id);
+        return true;
+    }
+
+    [[nodiscard]] static bool decode_challenge(
+        const std::uint8_t* input, const std::size_t length,
+        AuthChallenge& output) noexcept
+    {
+        output = {};
+        if (input == nullptr || length != kChallengeSize ||
+            input[0] != 0x53U || input[1] != 0x48U ||
+            input[2] != 1U || input[3] != 1U) return false;
+        std::copy_n(input + 4U, 6U, output.device_id.begin());
+        std::copy_n(input + 10U, 16U, output.boot_nonce.begin());
+        std::copy_n(input + 26U, 16U, output.server_nonce.begin());
+        output.session_id = detail::get_u32(input + 42U);
+        return output.session_id != 0U;
+    }
+
+    [[nodiscard]] static bool encode_response(
+        const AuthResponse& value, std::uint8_t* output,
+        const std::size_t capacity) noexcept
+    {
+        if (output == nullptr || capacity < kResponseSize ||
+            value.client_id == 0U) return false;
+        output[0] = 0x53U; output[1] = 0x48U; output[2] = 1U; output[3] = 2U;
+        detail::put_u32(output + 4U, value.client_id);
+        std::copy(value.client_nonce.begin(), value.client_nonce.end(), output + 8U);
+        std::copy(value.client_proof.begin(), value.client_proof.end(), output + 24U);
+        return true;
+    }
+
+    [[nodiscard]] static bool decode_response(
+        const std::uint8_t* input, const std::size_t length,
+        AuthResponse& output) noexcept
+    {
+        output = {};
+        if (input == nullptr || length != kResponseSize ||
+            input[0] != 0x53U || input[1] != 0x48U ||
+            input[2] != 1U || input[3] != 2U) return false;
+        output.client_id = detail::get_u32(input + 4U);
+        std::copy_n(input + 8U, 16U, output.client_nonce.begin());
+        std::copy_n(input + 24U, kSha256Size, output.client_proof.begin());
+        return output.client_id != 0U;
+    }
+
+    [[nodiscard]] static bool encode_server_proof(
+        const std::uint32_t session_id,
+        const std::array<std::uint8_t, kSha256Size>& proof,
+        std::uint8_t* output, const std::size_t capacity) noexcept
+    {
+        if (output == nullptr || capacity < kServerProofSize ||
+            session_id == 0U) return false;
+        output[0] = 0x53U; output[1] = 0x48U; output[2] = 1U; output[3] = 3U;
+        detail::put_u32(output + 4U, session_id);
+        std::copy(proof.begin(), proof.end(), output + 8U);
+        return true;
+    }
+
+    [[nodiscard]] static bool decode_server_proof(
+        const std::uint8_t* input, const std::size_t length,
+        std::uint32_t& session_id,
+        std::array<std::uint8_t, kSha256Size>& proof) noexcept
+    {
+        session_id = 0U;
+        proof = {};
+        if (input == nullptr || length != kServerProofSize ||
+            input[0] != 0x53U || input[1] != 0x48U ||
+            input[2] != 1U || input[3] != 3U) return false;
+        session_id = detail::get_u32(input + 4U);
+        std::copy_n(input + 8U, kSha256Size, proof.begin());
+        return session_id != 0U;
+    }
+};
+
 /** @brief Challenge-response handshake; app and FC share the exact transcript. */
 class SessionHandshake final {
 public:
@@ -296,6 +391,8 @@ public:
         std::array<std::uint8_t, kSha256Size>& session_key,
         std::array<std::uint8_t, kSha256Size>& server_proof) noexcept
     {
+        session_key.fill(0U);
+        server_proof.fill(0U);
         if (response.client_id == 0U || challenge.session_id == 0U) return false;
         std::array<std::uint8_t, 96U> message{};
         std::size_t length = 0U;
@@ -348,6 +445,12 @@ public:
         if (!ok) detail::secure_zero(session_key.data(), session_key.size());
         return ok;
     }
+
+    [[nodiscard]] static bool establish(
+        const std::array<std::uint8_t, kSha256Size>& pairing_key,
+        const AuthChallenge& challenge, const AuthResponse& response,
+        SessionManager& sessions, HmacAuthenticator& authenticator,
+        std::array<std::uint8_t, kSha256Size>& server_proof) noexcept;
 
     [[nodiscard]] static bool verify_server(
         const std::array<std::uint8_t, kSha256Size>& session_key,
@@ -402,17 +505,6 @@ private:
 /** @brief A single active authenticated control owner. */
 class SessionManager final {
 public:
-    [[nodiscard]] bool acquire(
-        const std::uint32_t client, const std::uint32_t session,
-        const bool handshake_verified) noexcept
-    {
-        if (!handshake_verified || client == 0U || session == 0U) return false;
-        if (owner_ != 0U && (owner_ != client || session_ != session)) return false;
-        owner_ = client;
-        session_ = session;
-        return true;
-    }
-
     void release(const std::uint32_t client) noexcept
     {
         if (owner_ == client) {
@@ -430,6 +522,17 @@ public:
     [[nodiscard]] std::uint32_t session() const noexcept { return session_; }
 
 private:
+    friend class SessionHandshake;
+    [[nodiscard]] bool acquire_verified(
+        const std::uint32_t client, const std::uint32_t session) noexcept
+    {
+        if (client == 0U || session == 0U) return false;
+        if (owner_ != 0U) return false;
+        owner_ = client;
+        session_ = session;
+        return true;
+    }
+
     std::uint32_t owner_{0U};
     std::uint32_t session_{0U};
 };
@@ -495,6 +598,25 @@ private:
     bool valid_{false};
 };
 
+inline bool SessionHandshake::establish(
+    const std::array<std::uint8_t, kSha256Size>& pairing_key,
+    const AuthChallenge& challenge, const AuthResponse& response,
+    SessionManager& sessions, HmacAuthenticator& authenticator,
+    std::array<std::uint8_t, kSha256Size>& server_proof) noexcept
+{
+    std::array<std::uint8_t, kSha256Size> session_key{};
+    if (!verify_client(pairing_key, challenge, response,
+                       session_key, server_proof)) return false;
+    if (!sessions.acquire_verified(response.client_id, challenge.session_id)) {
+        detail::secure_zero(session_key.data(), session_key.size());
+        detail::secure_zero(server_proof.data(), server_proof.size());
+        return false;
+    }
+    authenticator.set_key(session_key);
+    detail::secure_zero(session_key.data(), session_key.size());
+    return true;
+}
+
 struct Packet final {
     PacketType type{PacketType::Heartbeat};
     std::uint32_t client_id{0U};
@@ -508,7 +630,7 @@ struct Packet final {
 class ProtocolCodec final {
 public:
     ProtocolCodec(
-        const SessionManager& sessions, const HmacAuthenticator& authenticator) noexcept
+        SessionManager& sessions, HmacAuthenticator& authenticator) noexcept
         : sessions_(sessions), authenticator_(authenticator)
     {
     }
@@ -586,6 +708,14 @@ public:
         return Status::Ok;
     }
 
+    void invalidate_session() noexcept
+    {
+        const std::uint32_t current_owner = sessions_.owner();
+        if (current_owner != 0U) sessions_.release(current_owner);
+        authenticator_.clear();
+        reset_replay();
+    }
+
     void reset_replay() noexcept
     {
         last_session_ = 0U;
@@ -607,8 +737,8 @@ private:
         return detail::valid_packet_type(raw);
     }
 
-    const SessionManager& sessions_;
-    const HmacAuthenticator& authenticator_;
+    SessionManager& sessions_;
+    HmacAuthenticator& authenticator_;
     std::uint32_t last_session_{0U};
     std::uint32_t last_sequence_{0U};
     bool have_sequence_{false};
@@ -640,6 +770,7 @@ public:
     {
         return seen_ && now_us >= last_ && now_us - last_ <= timeout_;
     }
+    [[nodiscard]] bool seen() const noexcept { return seen_; }
 
     [[nodiscard]] msg::LinkStatus status(
         const std::uint64_t now_us, const std::int8_t rssi_dbm,
@@ -659,8 +790,9 @@ public:
         result.active_client_id = fresh(now_us) ? client_id_ : 0U;
         result.heartbeat_valid = fresh(now_us);
         result.connected = result.heartbeat_valid;
-        const std::uint64_t age_ms = seen_ && now_us >= last_
-            ? (now_us - last_) / 1000U : 0U;
+        const std::uint64_t age_ms = !seen_
+            ? std::numeric_limits<std::uint32_t>::max()
+            : (now_us >= last_ ? (now_us - last_) / 1000U : 0U);
         result.comms_lost_ms = static_cast<std::uint32_t>(
             std::min<std::uint64_t>(age_ms, std::numeric_limits<std::uint32_t>::max()));
         result.valid = true;
@@ -715,15 +847,21 @@ public:
     {
         output = {};
         if (input == nullptr || length != kPayloadSize) return false;
-        const auto roll = static_cast<std::int16_t>(detail::get_u16(input));
-        const auto pitch = static_cast<std::int16_t>(detail::get_u16(input + 2U));
-        const auto yaw = static_cast<std::int16_t>(detail::get_u16(input + 4U));
+        const auto decode_q15 = [](const std::uint16_t raw) noexcept {
+            const std::int32_t signed_value = raw >= 0x8000U
+                ? static_cast<std::int32_t>(raw) - 65536
+                : static_cast<std::int32_t>(raw);
+            return static_cast<float>(signed_value) / 32768.0F;
+        };
+        const auto roll = decode_q15(detail::get_u16(input));
+        const auto pitch = decode_q15(detail::get_u16(input + 2U));
+        const auto yaw = decode_q15(detail::get_u16(input + 4U));
         const auto throttle = detail::get_u16(input + 6U);
         output.timestamp = received_at_us;
         output.timestamp_sample = received_at_us; // FC receive clock, never phone wall-clock.
-        output.roll = static_cast<float>(roll) / 32768.0F;
-        output.pitch = static_cast<float>(pitch) / 32768.0F;
-        output.yaw = static_cast<float>(yaw) / 32768.0F;
+        output.roll = roll;
+        output.pitch = pitch;
+        output.yaw = yaw;
         output.throttle = static_cast<float>(throttle) / 65535.0F;
         output.seq = sequence;
         output.valid = std::isfinite(output.roll) && std::isfinite(output.pitch) &&
@@ -734,6 +872,8 @@ public:
 
 class VehicleCommandCodec final {
 public:
+    static_assert(sizeof(float) == sizeof(std::uint32_t),
+                  "Wire protocol requires IEEE-754 binary32 floats");
     static constexpr std::size_t kPayloadSize = 29U;
 
     [[nodiscard]] static bool encode(
@@ -809,14 +949,36 @@ public:
         std::uint8_t* output, const std::size_t capacity) noexcept
     {
         if (output == nullptr || capacity < kWireSize) return false;
-        if ((input.accel_valid && !finite3(input.accel_m_s2)) ||
-            (input.gyro_valid && !finite3(input.gyro_rad_s)) ||
-            (input.altitude_valid && !std::isfinite(input.altitude_m)) ||
-            (input.barometer_valid && !std::isfinite(input.baro_altitude_m)) ||
-            (input.distance_valid && !std::isfinite(input.distance_m)) ||
+        std::int64_t altitude_mm = 0;
+        std::int64_t baro_altitude_mm = 0;
+        std::int64_t distance_mm = 0;
+        std::int64_t temperature_centi = 0;
+        std::int64_t humidity_centi = 0;
+        std::array<std::int64_t, 3U> accel_milli{};
+        std::array<std::int64_t, 3U> gyro_milli{};
+        if ((input.altitude_valid &&
+             !scale_signed(input.altitude_m, 1000.0, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max(), altitude_mm)) ||
+            (input.barometer_valid &&
+             !scale_signed(input.baro_altitude_m, 1000.0, INT32_MIN, INT32_MAX,
+                           baro_altitude_mm)) ||
+            (input.distance_valid &&
+             !scale_unsigned(input.distance_m, 1000.0, std::numeric_limits<std::uint16_t>::max(), distance_mm)) ||
             (input.sht30_valid &&
-                (!std::isfinite(input.temperature_c) ||
-                 !std::isfinite(input.humidity_percent)))) return false;
+             (!scale_signed(input.temperature_c, 100.0, std::numeric_limits<std::int16_t>::min(), std::numeric_limits<std::int16_t>::max(),
+                            temperature_centi) ||
+              !scale_unsigned(input.humidity_percent, 100.0, UINT16_MAX,
+                              humidity_centi)))) return false;
+        for (std::size_t i = 0U; i < 3U; ++i) {
+            if (input.accel_valid &&
+                !scale_signed(input.accel_m_s2[i], 1000.0, INT16_MIN, INT16_MAX,
+                              accel_milli[i])) return false;
+            if (input.gyro_valid &&
+                !scale_signed(input.gyro_rad_s[i], 1000.0, INT16_MIN, INT16_MAX,
+                              gyro_milli[i])) return false;
+        }
+        if (input.link_valid &&
+            static_cast<std::uint8_t>(input.signal_quality) >
+                static_cast<std::uint8_t>(msg::SignalQuality::Critical)) return false;
 
         std::uint16_t flags = 0U;
         if (input.altitude_valid) flags |= 1U << 0U;
@@ -832,8 +994,7 @@ public:
         detail::put_u16(output + 3U, flags);
         detail::put_u64(output + 5U, input.timestamp_us);
         detail::put_u32(output + 13U, input.altitude_valid
-            ? static_cast<std::uint32_t>(static_cast<std::int32_t>(
-                std::lround(input.altitude_m * 1000.0F))) : 0U);
+            ? static_cast<std::uint32_t>(static_cast<std::int32_t>(altitude_mm)) : 0U);
         detail::put_u32(output + 17U, input.flight_time_valid
             ? input.flight_time_s : 0U);
         output[21] = static_cast<std::uint8_t>(input.link_valid ? input.rssi_dbm : -127);
@@ -843,26 +1004,20 @@ public:
 
         for (std::size_t i = 0U; i < 3U; ++i) {
             const auto accel = input.accel_valid
-                ? static_cast<std::int16_t>(std::lround(input.accel_m_s2[i] * 1000.0F))
-                : 0;
+                ? static_cast<std::int16_t>(accel_milli[i]) : 0;
             const auto gyro = input.gyro_valid
-                ? static_cast<std::int16_t>(std::lround(input.gyro_rad_s[i] * 1000.0F))
-                : 0;
+                ? static_cast<std::int16_t>(gyro_milli[i]) : 0;
             detail::put_u16(output + 23U + i * 2U, static_cast<std::uint16_t>(accel));
             detail::put_u16(output + 29U + i * 2U, static_cast<std::uint16_t>(gyro));
         }
         detail::put_u32(output + 35U, input.barometer_valid
-            ? static_cast<std::uint32_t>(static_cast<std::int32_t>(
-                std::lround(input.baro_altitude_m * 1000.0F))) : 0U);
+            ? static_cast<std::uint32_t>(static_cast<std::int32_t>(baro_altitude_mm)) : 0U);
         detail::put_u16(output + 39U, input.distance_valid
-            ? static_cast<std::uint16_t>(std::lround(input.distance_m * 1000.0F))
-            : 0U);
+            ? static_cast<std::uint16_t>(distance_mm) : 0U);
         const auto temperature = input.sht30_valid
-            ? static_cast<std::int16_t>(std::lround(input.temperature_c * 100.0F))
-            : 0;
+            ? static_cast<std::int16_t>(temperature_centi) : 0;
         const auto humidity = input.sht30_valid
-            ? static_cast<std::uint16_t>(std::lround(input.humidity_percent * 100.0F))
-            : 0U;
+            ? static_cast<std::uint16_t>(humidity_centi) : 0U;
         detail::put_u16(output + 41U, static_cast<std::uint16_t>(temperature));
         detail::put_u16(output + 43U, humidity);
         return true;
@@ -877,10 +1032,32 @@ public:
     }
 
 private:
-    [[nodiscard]] static bool finite3(const std::array<float, 3U>& values) noexcept
+    [[nodiscard]] static bool scale_signed(
+        const float value, const double scale,
+        const std::int64_t minimum, const std::int64_t maximum,
+        std::int64_t& output) noexcept
     {
-        return std::isfinite(values[0]) && std::isfinite(values[1]) &&
-               std::isfinite(values[2]);
+        if (!std::isfinite(value)) return false;
+        const double scaled = static_cast<double>(value) * scale;
+        if (scaled < static_cast<double>(minimum) - 0.5 ||
+            scaled > static_cast<double>(maximum) + 0.5) return false;
+        const long long rounded = std::llround(scaled);
+        if (rounded < minimum || rounded > maximum) return false;
+        output = static_cast<std::int64_t>(rounded);
+        return true;
+    }
+
+    [[nodiscard]] static bool scale_unsigned(
+        const float value, const double scale,
+        const std::int64_t maximum, std::int64_t& output) noexcept
+    {
+        if (!std::isfinite(value) || value < 0.0F) return false;
+        const double scaled = static_cast<double>(value) * scale;
+        if (scaled > static_cast<double>(maximum) + 0.5) return false;
+        const long long rounded = std::llround(scaled);
+        if (rounded < 0 || rounded > maximum) return false;
+        output = static_cast<std::int64_t>(rounded);
+        return true;
     }
 };
 
@@ -893,6 +1070,80 @@ public:
 };
 
 /** @brief Host-testable protocol endpoint over the platform's opaque transport. */
+/** @brief Server-side handshake state machine over fixed wire frames. */
+class WifiLinkHandshakeServer final {
+public:
+    WifiLinkHandshakeServer(
+        platform::RandomSource& random,
+        const std::array<std::uint8_t, 6U>& device_id,
+        const std::array<std::uint8_t, kSha256Size>& pairing_key,
+        SessionManager& sessions, HmacAuthenticator& authenticator) noexcept
+        : random_(random), device_id_(device_id), pairing_key_(pairing_key),
+          sessions_(sessions), authenticator_(authenticator)
+    {
+    }
+
+    ~WifiLinkHandshakeServer()
+    {
+        abort();
+        detail::secure_zero(pairing_key_.data(), pairing_key_.size());
+    }
+
+    WifiLinkHandshakeServer(const WifiLinkHandshakeServer&) = delete;
+    WifiLinkHandshakeServer& operator=(const WifiLinkHandshakeServer&) = delete;
+
+    [[nodiscard]] bool begin(
+        std::uint8_t* output, const std::size_t capacity) noexcept
+    {
+        if (sessions_.owner() != 0U || output == nullptr ||
+            capacity < HandshakeCodec::kChallengeSize) return false;
+        challenge_valid_ = SessionHandshake::create_challenge(
+            random_, device_id_, challenge_);
+        return challenge_valid_ && HandshakeCodec::encode_challenge(
+            challenge_, output, capacity);
+    }
+
+    [[nodiscard]] bool complete(
+        const std::uint8_t* response_frame, const std::size_t response_length,
+        std::uint8_t* output, const std::size_t capacity) noexcept
+    {
+        if (!challenge_valid_ || output == nullptr ||
+            capacity < HandshakeCodec::kServerProofSize) return false;
+        AuthResponse response{};
+        if (!HandshakeCodec::decode_response(
+                response_frame, response_length, response)) return false;
+        std::array<std::uint8_t, kSha256Size> proof{};
+        if (!SessionHandshake::establish(
+                pairing_key_, challenge_, response, sessions_,
+                authenticator_, proof)) return false;
+        const bool encoded = HandshakeCodec::encode_server_proof(
+            challenge_.session_id, proof, output, capacity);
+        detail::secure_zero(proof.data(), proof.size());
+        if (!encoded) {
+            sessions_.release(response.client_id);
+            authenticator_.clear();
+            return false;
+        }
+        challenge_valid_ = false;
+        return true;
+    }
+
+    void abort() noexcept
+    {
+        challenge_valid_ = false;
+        detail::secure_zero(&challenge_, sizeof(challenge_));
+    }
+
+private:
+    platform::RandomSource& random_;
+    std::array<std::uint8_t, 6U> device_id_{};
+    std::array<std::uint8_t, kSha256Size> pairing_key_{};
+    SessionManager& sessions_;
+    HmacAuthenticator& authenticator_;
+    AuthChallenge challenge_{};
+    bool challenge_valid_{false};
+};
+
 class WifiLinkEndpoint final {
 public:
     WifiLinkEndpoint(
@@ -910,6 +1161,7 @@ public:
         const std::uint32_t timeout_us = 0U) noexcept
     {
         if (!transport_.connected()) {
+            codec_.invalidate_session();
             heartbeat_.reset();
             publisher_.publish_link(heartbeat_.status(now_us, -127));
             return Status::Disconnected;
@@ -921,10 +1173,15 @@ public:
         if (transport_status == platform::WifiStatus::Timeout) {
             std::int8_t current_rssi = -127;
             (void)transport_.client_rssi(current_rssi);
+            if (heartbeat_.seen() && !heartbeat_.fresh(now_us)) {
+                codec_.invalidate_session();
+                heartbeat_.reset();
+            }
             publisher_.publish_link(heartbeat_.status(now_us, current_rssi));
             return Status::Timeout;
         }
         if (transport_status == platform::WifiStatus::Disconnected) {
+            codec_.invalidate_session();
             heartbeat_.reset();
             publisher_.publish_link(heartbeat_.status(now_us, -127));
             return Status::Disconnected;
@@ -948,7 +1205,13 @@ public:
             publisher_.publish_link(heartbeat_.status(now_us, rssi));
             return Status::Ok;
         case PacketType::ManualControl: {
-            if (!heartbeat_.fresh(now_us)) return Status::Unauthenticated;
+            if (!heartbeat_.fresh(now_us)) {
+                if (heartbeat_.seen()) {
+                    codec_.invalidate_session();
+                    heartbeat_.reset();
+                }
+                return Status::Unauthenticated;
+            }
             msg::ManualControlSetpoint manual{};
             if (!ManualControlCodec::decode(
                     packet.payload.data(), packet.payload_length, now_us,
@@ -957,7 +1220,13 @@ public:
             return Status::Ok;
         }
         case PacketType::VehicleCommand: {
-            if (!heartbeat_.fresh(now_us)) return Status::Unauthenticated;
+            if (!heartbeat_.fresh(now_us)) {
+                if (heartbeat_.seen()) {
+                    codec_.invalidate_session();
+                    heartbeat_.reset();
+                }
+                return Status::Unauthenticated;
+            }
             msg::VehicleCommand command{};
             if (!VehicleCommandCodec::decode(
                     packet.payload.data(), packet.payload_length, now_us,
@@ -975,7 +1244,13 @@ public:
         const std::uint32_t client_id, const std::uint32_t session_id,
         const std::uint32_t sequence, const TelemetrySnapshot& telemetry) noexcept
     {
-        if (!heartbeat_.fresh(telemetry.timestamp_us)) return Status::Unauthenticated;
+        if (!heartbeat_.fresh(telemetry.timestamp_us)) {
+            if (heartbeat_.seen()) {
+                codec_.invalidate_session();
+                heartbeat_.reset();
+            }
+            return Status::Unauthenticated;
+        }
         std::array<std::uint8_t, TelemetryCodec::kWireSize> payload{};
         if (!TelemetryCodec::encode(telemetry, payload.data(), payload.size())) {
             return Status::Invalid;
