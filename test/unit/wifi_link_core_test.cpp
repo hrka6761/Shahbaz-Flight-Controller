@@ -11,6 +11,7 @@
 namespace {
 
 using shahbaz::modules::wifi_link::WifiLink;
+using shahbaz::modules::wifi_link::kMaxWifiDatagramBytes;
 using shahbaz::modules::wifi_link::WifiLinkCallbacks;
 using shahbaz::modules::wifi_link::WifiLinkConfig;
 using shahbaz::modules::wifi_link::WifiLinkReceiveStatus;
