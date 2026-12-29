@@ -202,9 +202,9 @@ TEST(WifiLink, RequiresFreshHeartbeatAndExplicitClaimBeforeControl)
     auto link = make_link();
     Capture capture{};
     const auto callbacks = callbacks_for(capture);
-    const auto claim = make_claim();
+    const auto claim_without_heartbeat = make_claim();
 
-    receive(link, 10U, claim, 1000000U, callbacks);
+    receive(link, 10U, claim_without_heartbeat, 1000000U, callbacks);
     ASSERT_EQ(capture.ack_count, 1U);
     EXPECT_EQ(capture.acknowledgements[0U].result,
               MAV_RESULT_TEMPORARILY_REJECTED);
