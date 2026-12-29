@@ -1,0 +1,318 @@
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+#include <gtest/gtest.h>
+
+#include "common/mavlink.h"
+#include "shahbaz/modules/wifi_link/WifiLink.hpp"
+
+namespace {
+
+using shahbaz::modules::wifi_link::WifiLink;
+using shahbaz::modules::wifi_link::WifiLinkCallbacks;
+using shahbaz::modules::wifi_link::WifiLinkConfig;
+using shahbaz::modules::wifi_link::WifiLinkReceiveStatus;
+
+struct WireFrame final {
+    std::array<std::uint8_t, MAVLINK_MAX_PACKET_LEN> bytes{};
+    std::size_t length{0U};
+};
+
+WireFrame serialize(const mavlink_message_t& message)
+{
+    WireFrame frame{};
+    frame.length = mavlink_msg_to_send_buffer(frame.bytes.data(), &message);
+    return frame;
+}
+
+WireFrame make_heartbeat()
+{
+    mavlink_message_t message{};
+    (void)mavlink_msg_heartbeat_pack(
+        255U, MAV_COMP_ID_MISSIONPLANNER, &message,
+        MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID, 0U, 0U, MAV_STATE_ACTIVE);
+    return serialize(message);
+}
+
+WireFrame make_claim()
+{
+    mavlink_message_t message{};
+    (void)mavlink_msg_command_long_pack(
+        255U, MAV_COMP_ID_MISSIONPLANNER, &message,
+        1U, MAV_COMP_ID_AUTOPILOT1, MAV_CMD_USER_1, 0U,
+        1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F);
+    return serialize(message);
+}
+
+WireFrame make_manual_control()
+{
+    mavlink_message_t message{};
+    (void)mavlink_msg_manual_control_pack(
+        255U, MAV_COMP_ID_MISSIONPLANNER, &message,
+        1U, 250, -500, 750, 100, 0U, 0U,
+        0, 0, 0, 0, 0, 0, 0, 0);
+    return serialize(message);
+}
+
+WireFrame make_land_command()
+{
+    mavlink_message_t message{};
+    (void)mavlink_msg_command_long_pack(
+        255U, MAV_COMP_ID_MISSIONPLANNER, &message,
+        1U, MAV_COMP_ID_AUTOPILOT1, MAV_CMD_NAV_LAND, 0U,
+        0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F);
+    return serialize(message);
+}
+
+struct Capture final {
+    std::array<shahbaz::msg::ManualControlInput, 8U> manual{};
+    std::array<shahbaz::msg::VehicleCommand, 8U> commands{};
+    std::array<mavlink_command_ack_t, 8U> acknowledgements{};
+    std::array<std::uint32_t, 8U> ack_peers{};
+    std::array<shahbaz::msg::LinkStatus, 8U> links{};
+    std::array<std::uint32_t, 8U> link_peers{};
+    std::size_t manual_count{0U};
+    std::size_t command_count{0U};
+    std::size_t ack_count{0U};
+    std::size_t link_count{0U};
+};
+
+bool publish_manual(void* context,
+                    const shahbaz::msg::ManualControlInput& input) noexcept
+{
+    auto& capture = *static_cast<Capture*>(context);
+    if (capture.manual_count >= capture.manual.size()) {
+        return false;
+    }
+    capture.manual[capture.manual_count++] = input;
+    return true;
+}
+
+bool publish_command(void* context,
+                     const shahbaz::msg::VehicleCommand& command) noexcept
+{
+    auto& capture = *static_cast<Capture*>(context);
+    if (capture.command_count >= capture.commands.size()) {
+        return false;
+    }
+    capture.commands[capture.command_count++] = command;
+    return true;
+}
+
+void send_mavlink(void* context, const std::uint32_t peer_id,
+                  const mavlink_message_t& message) noexcept
+{
+    auto& capture = *static_cast<Capture*>(context);
+    if (capture.ack_count >= capture.acknowledgements.size() ||
+        message.msgid != MAVLINK_MSG_ID_COMMAND_ACK) {
+        return;
+    }
+    mavlink_msg_command_ack_decode(
+        &message, &capture.acknowledgements[capture.ack_count]);
+    capture.ack_peers[capture.ack_count] = peer_id;
+    ++capture.ack_count;
+}
+
+void publish_link(void* context, const std::uint32_t peer_id,
+                  const shahbaz::msg::LinkStatus& status) noexcept
+{
+    auto& capture = *static_cast<Capture*>(context);
+    if (capture.link_count >= capture.links.size()) {
+        return;
+    }
+    capture.links[capture.link_count] = status;
+    capture.link_peers[capture.link_count] = peer_id;
+    ++capture.link_count;
+}
+
+WifiLinkCallbacks callbacks_for(Capture& capture)
+{
+    WifiLinkCallbacks callbacks{};
+    callbacks.context = &capture;
+    callbacks.publish_manual_control = &publish_manual;
+    callbacks.publish_vehicle_command = &publish_command;
+    callbacks.send_mavlink = &send_mavlink;
+    callbacks.publish_link_status = &publish_link;
+    return callbacks;
+}
+
+WifiLink make_link()
+{
+    WifiLinkConfig config{};
+    config.rssi = {-60, -75};
+    return WifiLink(config);
+}
+
+void receive(WifiLink& link, const std::uint32_t peer_id,
+             const WireFrame& frame, const std::uint64_t now_us,
+             const WifiLinkCallbacks& callbacks,
+             const std::int8_t rssi = -55)
+{
+    ASSERT_GT(frame.length, 0U);
+    const auto result = link.receive(
+        peer_id, true, rssi, true, frame.bytes.data(), frame.length,
+        now_us, callbacks);
+    EXPECT_EQ(result.status, WifiLinkReceiveStatus::Accepted);
+    EXPECT_EQ(result.parsed_frames, 1U);
+}
+
+} // namespace
+
+TEST(WifiLink, RejectsPlaintextAndInvalidDatagramsBeforeParsing)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+    const auto heartbeat = make_heartbeat();
+
+    const auto plaintext = link.receive(
+        10U, false, -50, true, heartbeat.bytes.data(), heartbeat.length,
+        1000000U, callbacks);
+    EXPECT_EQ(plaintext.status, WifiLinkReceiveStatus::Unauthenticated);
+
+    const auto invalid = link.receive(
+        10U, true, -50, true, nullptr, heartbeat.length, 1000000U, callbacks);
+    EXPECT_EQ(invalid.status, WifiLinkReceiveStatus::InvalidArgument);
+    EXPECT_EQ(capture.manual_count, 0U);
+    EXPECT_EQ(capture.command_count, 0U);
+}
+
+TEST(WifiLink, RequiresFreshHeartbeatAndExplicitClaimBeforeControl)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+    const auto claim = make_claim();
+
+    receive(link, 10U, claim, 1000000U, callbacks);
+    ASSERT_EQ(capture.ack_count, 1U);
+    EXPECT_EQ(capture.acknowledgements[0U].result,
+              MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(link.owner_peer_id(), 0U);
+
+    receive(link, 10U, make_heartbeat(), 1000100U, callbacks);
+    receive(link, 10U, claim, 1000200U, callbacks);
+    ASSERT_EQ(capture.ack_count, 2U);
+    EXPECT_EQ(capture.acknowledgements[1U].result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(link.owner_peer_id(), 10U);
+    EXPECT_FALSE(link.awaiting_takeover());
+}
+
+TEST(WifiLink, AllowsOnlyTheFirstClaimingPeerToControl)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+    receive(link, 20U, make_heartbeat(), 1000100U, callbacks);
+    receive(link, 10U, make_claim(), 1000200U, callbacks);
+    receive(link, 20U, make_claim(), 1000300U, callbacks);
+
+    ASSERT_EQ(capture.ack_count, 2U);
+    EXPECT_EQ(capture.ack_peers[0U], 10U);
+    EXPECT_EQ(capture.acknowledgements[0U].result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(capture.ack_peers[1U], 20U);
+    EXPECT_EQ(capture.acknowledgements[1U].result,
+              MAV_RESULT_NOT_IN_CONTROL);
+    EXPECT_EQ(link.owner_peer_id(), 10U);
+
+    receive(link, 20U, make_manual_control(), 1000400U, callbacks);
+    EXPECT_EQ(capture.manual_count, 0U);
+    receive(link, 10U, make_manual_control(), 1000500U, callbacks);
+    ASSERT_EQ(capture.manual_count, 1U);
+    EXPECT_EQ(capture.manual[0U].client_id, 10U);
+    EXPECT_FLOAT_EQ(capture.manual[0U].roll, -0.5F);
+    EXPECT_FLOAT_EQ(capture.manual[0U].pitch, 0.25F);
+    EXPECT_FLOAT_EQ(capture.manual[0U].throttle, 0.75F);
+}
+
+TEST(WifiLink, NonOwnerCommandIsAcknowledgedAsNotInControl)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+    receive(link, 20U, make_heartbeat(), 1000100U, callbacks);
+    receive(link, 10U, make_claim(), 1000200U, callbacks);
+    receive(link, 20U, make_land_command(), 1000300U, callbacks);
+
+    ASSERT_EQ(capture.ack_count, 2U);
+    EXPECT_EQ(capture.acknowledgements[1U].command, MAV_CMD_NAV_LAND);
+    EXPECT_EQ(capture.acknowledgements[1U].result,
+              MAV_RESULT_NOT_IN_CONTROL);
+    EXPECT_EQ(capture.command_count, 0U);
+}
+
+TEST(WifiLink, ExpiresOwnerAndRequiresExplicitTakeoverAfterHeartbeatLoss)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+    receive(link, 10U, make_claim(), 1000100U, callbacks);
+    ASSERT_EQ(link.owner_peer_id(), 10U);
+
+    link.tick(4000101U, callbacks);
+    EXPECT_EQ(link.owner_peer_id(), 0U);
+    EXPECT_TRUE(link.awaiting_takeover());
+    const auto stale_status = link.link_status(10U, 4000101U);
+    EXPECT_FALSE(stale_status.connected);
+    EXPECT_FALSE(stale_status.heartbeat_valid);
+    EXPECT_TRUE(stale_status.awaiting_takeover);
+    EXPECT_EQ(stale_status.active_client_id, 0U);
+
+    receive(link, 10U, make_heartbeat(), 4000200U, callbacks);
+    EXPECT_EQ(link.owner_peer_id(), 0U);
+    receive(link, 10U, make_claim(), 4000300U, callbacks);
+    EXPECT_EQ(link.owner_peer_id(), 10U);
+    EXPECT_FALSE(link.awaiting_takeover());
+}
+
+TEST(WifiLink, ClosingOwnerTransportReleasesLease)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+    receive(link, 10U, make_claim(), 1000100U, callbacks);
+    ASSERT_EQ(link.owner_peer_id(), 10U);
+
+    link.transport_closed(10U, callbacks);
+    EXPECT_EQ(link.owner_peer_id(), 0U);
+    EXPECT_TRUE(link.awaiting_takeover());
+    EXPECT_FALSE(link.link_status(10U, 1000200U).valid);
+}
+
+TEST(WifiLink, EnforcesFixedPeerCapacity)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+    const auto heartbeat = make_heartbeat();
+
+    receive(link, 10U, heartbeat, 1000000U, callbacks);
+    receive(link, 20U, heartbeat, 1000100U, callbacks);
+    const auto third = link.receive(
+        30U, true, -50, true, heartbeat.bytes.data(), heartbeat.length,
+        1000200U, callbacks);
+    EXPECT_EQ(third.status, WifiLinkReceiveStatus::PeerCapacityExceeded);
+}
+
+TEST(WifiLink, DoesNotTreatUncalibratedRssiAsGood)
+{
+    WifiLinkConfig config{};
+    WifiLink link(config);
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+    const auto status = link.link_status(10U, 1000000U);
+    EXPECT_EQ(status.signal_quality, shahbaz::msg::SignalQuality::Unknown);
+    EXPECT_TRUE(status.connected);
+    EXPECT_EQ(status.active_client_id, 0U);
+}

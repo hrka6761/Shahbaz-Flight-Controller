@@ -1,16 +1,482 @@
-/** @file WifiLink.hpp @brief Fixed-state session ownership, replay gate, heartbeat and RSSI policy. */
+/**
+ * @file WifiLink.hpp
+ * @brief Host-testable MAVLink application policy over authenticated DTLS peers.
+ *
+ * The DTLS implementation belongs to platform transport (T8.4). This class
+ * accepts plaintext only when its caller supplies an authenticated peer token.
+ * It owns no sockets, credentials, cryptography, heap allocations or tasks.
+ */
 #pragma once
+
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+
+#include "common/mavlink.h"
 #include "messages.hpp"
+#include "shahbaz/modules/wifi_link/ControlSessionManager.hpp"
+#include "shahbaz/modules/wifi_link/HeartbeatMonitor.hpp"
+#include "shahbaz/modules/wifi_link/MavlinkMessageMapper.hpp"
+#include "shahbaz/modules/wifi_link/MavlinkParser.hpp"
+#include "shahbaz/modules/wifi_link/MavlinkSequenceTracker.hpp"
+#include "shahbaz/modules/wifi_link/RssiClassifier.hpp"
+
 namespace shahbaz::modules::wifi_link {
-class Authenticator{public:virtual ~Authenticator()=default;virtual bool verify(std::uint32_t session,std::uint32_t seq,const std::uint8_t* payload,std::size_t length,const std::uint8_t* tag,std::size_t tag_length)const noexcept=0;};
-enum class Status:std::uint8_t{Ok,Unauthenticated,NotOwner,Replay,Invalid};
-class SessionManager final{public:bool acquire(std::uint32_t client,std::uint32_t session,bool authenticated)noexcept{if(!authenticated||client==0||session==0)return false;if(owner_!=0&&owner_!=client)return false;owner_=client;session_=session;return true;}void release(std::uint32_t client)noexcept{if(owner_==client){owner_=0;session_=0;}}[[nodiscard]]bool owns(std::uint32_t client,std::uint32_t session)const noexcept{return owner_==client&&session_==session&&owner_!=0;}[[nodiscard]]std::uint32_t owner()const noexcept{return owner_;}private:std::uint32_t owner_{0},session_{0};};
-class ProtocolCodec final{public:ProtocolCodec(const SessionManager& sessions,const Authenticator& auth)noexcept:sessions_(sessions),auth_(auth){}[[nodiscard]]Status accept(std::uint32_t client,std::uint32_t session,std::uint32_t seq,const std::uint8_t* payload,std::size_t length,const std::uint8_t* tag,std::size_t tag_length)noexcept{if(payload==nullptr||tag==nullptr||length==0||tag_length==0)return Status::Invalid;if(!sessions_.owns(client,session))return Status::NotOwner;if(session==last_session_&&seq<=last_seq_)return Status::Replay;if(!auth_.verify(session,seq,payload,length,tag,tag_length))return Status::Unauthenticated;last_session_=session;last_seq_=seq;return Status::Ok;}void reset_replay()noexcept{last_seq_=0;last_session_=0;}private:const SessionManager& sessions_;const Authenticator& auth_;std::uint32_t last_seq_{0},last_session_{0};};
-enum class RssiClass:std::uint8_t{Good,Weak,Critical};
-struct RssiThresholds final{std::int8_t good_dbm{-60},weak_dbm{-75};};
-[[nodiscard]]inline RssiClass classify_rssi(std::int8_t rssi,RssiThresholds t={})noexcept{return rssi>=t.good_dbm?RssiClass::Good:rssi>=t.weak_dbm?RssiClass::Weak:RssiClass::Critical;}
-class HeartbeatMonitor final{public:explicit HeartbeatMonitor(std::uint64_t timeout_us=1000000U)noexcept:timeout_(timeout_us){}void authenticated_heartbeat(std::uint64_t now)noexcept{last_=now;seen_=true;}[[nodiscard]]msg::LinkStatus status(std::uint64_t now,std::uint32_t client,std::int8_t rssi,RssiThresholds thresholds={})const noexcept{msg::LinkStatus s{};s.timestamp=now;s.timestamp_sample=seen_?last_:0;s.rssi_dbm=rssi;s.signal_quality=classify_rssi(rssi,thresholds)==RssiClass::Good?msg::SignalQuality::Good:classify_rssi(rssi,thresholds)==RssiClass::Weak?msg::SignalQuality::Weak:msg::SignalQuality::Critical;s.active_client_id=client;s.heartbeat_valid=seen_&&now>=last_&&now-last_<=timeout_;s.connected=s.heartbeat_valid;s.comms_lost_ms=seen_&&now>=last_?static_cast<std::uint32_t>((now-last_)/1000U):0;s.valid=true;return s;}private:std::uint64_t timeout_,last_{0};bool seen_{false};};
+
+inline constexpr std::size_t kMaxWifiLinkPeers = 2U;
+
+struct WifiLinkConfig final {
+    MavlinkTarget target{};
+    HeartbeatConfig heartbeat{};
+    RssiThresholds rssi{};
+
+    [[nodiscard]] bool valid() const noexcept
+    {
+        return target.system_id != 0U && target.component_id != 0U &&
+               heartbeat.valid();
+    }
+};
+
+enum class WifiLinkReceiveStatus : std::uint8_t {
+    Accepted,
+    InvalidArgument,
+    Unauthenticated,
+    PeerCapacityExceeded,
+    InvalidConfiguration
+};
+
+struct WifiLinkReceiveResult final {
+    WifiLinkReceiveStatus status{WifiLinkReceiveStatus::InvalidArgument};
+    std::size_t parsed_frames{0U};
+};
+
+struct WifiLinkCallbacks final {
+    void* context{nullptr};
+    bool (*publish_manual_control)(
+        void*, const msg::ManualControlInput&) noexcept{nullptr};
+    bool (*publish_vehicle_command)(
+        void*, const msg::VehicleCommand&) noexcept{nullptr};
+    void (*send_mavlink)(
+        void*, std::uint32_t, const mavlink_message_t&) noexcept{nullptr};
+    void (*publish_link_status)(
+        void*, std::uint32_t, const msg::LinkStatus&) noexcept{nullptr};
+};
+
+/**
+ * @brief MAVLink application policy for a small, fixed number of DTLS peers.
+ *
+ * Each authenticated peer has an independent parser, packet-order tracker and
+ * GCS heartbeat monitor. Peers may observe while connected, but only the peer
+ * holding the explicit control lease may issue manual input or vehicle
+ * commands. DTLS—not this class—provides peer authentication, confidentiality
+ * and datagram replay protection.
+ *
+ * Call receive() only with authenticated/decrypted datagram bytes from the
+ * secure transport. Call transport_closed() on DTLS close and tick() from a
+ * monotonic periodic context to expire stale heartbeats and leases.
+ */
+class WifiLink final {
+public:
+    explicit WifiLink(const WifiLinkConfig& config = {}) noexcept
+        : config_(config), valid_config_(config_.valid())
+    {
+        for (auto& peer : peers_) {
+            peer.heartbeat = HeartbeatMonitor(config_.heartbeat);
+        }
+    }
+
+    WifiLink(const WifiLink&) = delete;
+    WifiLink& operator=(const WifiLink&) = delete;
+
+    [[nodiscard]] bool valid_config() const noexcept { return valid_config_; }
+    [[nodiscard]] std::uint32_t owner_peer_id() const noexcept
+    {
+        return sessions_.owner_peer_id();
+    }
+    [[nodiscard]] bool awaiting_takeover() const noexcept
+    {
+        return awaiting_takeover_;
+    }
+
+    [[nodiscard]] WifiLinkReceiveResult receive(
+        const std::uint32_t peer_id,
+        const bool dtls_authenticated,
+        const std::int8_t rssi_dbm,
+        const bool rssi_valid,
+        const std::uint8_t* datagram,
+        const std::size_t length,
+        const std::uint64_t received_at_us,
+        const WifiLinkCallbacks& callbacks) noexcept
+    {
+        if (!valid_config_) {
+            return {WifiLinkReceiveStatus::InvalidConfiguration, 0U};
+        }
+        if (peer_id == 0U || datagram == nullptr || length == 0U ||
+            received_at_us == 0U) {
+            return {WifiLinkReceiveStatus::InvalidArgument, 0U};
+        }
+        if (!dtls_authenticated) {
+            return {WifiLinkReceiveStatus::Unauthenticated, 0U};
+        }
+
+        PeerState* peer = find_peer(peer_id);
+        if (peer == nullptr) {
+            peer = allocate_peer(peer_id);
+        }
+        if (peer == nullptr) {
+            return {WifiLinkReceiveStatus::PeerCapacityExceeded, 0U};
+        }
+
+        peer->rssi_dbm = rssi_dbm;
+        peer->rssi_valid = rssi_valid;
+
+        DispatchContext dispatch{this, peer, received_at_us, &callbacks};
+        const std::size_t parsed = peer->parser.feed(
+            datagram, length, &WifiLink::dispatch_message, &dispatch);
+        last_now_us_ = received_at_us;
+        publish_status(*peer, received_at_us, callbacks);
+        return {WifiLinkReceiveStatus::Accepted, parsed};
+    }
+
+    /** @brief Expire stale GCS heartbeats and publish current status for peers. */
+    void tick(
+        const std::uint64_t now_us,
+        const WifiLinkCallbacks& callbacks) noexcept
+    {
+        if (!valid_config_ || now_us == 0U) {
+            return;
+        }
+
+        last_now_us_ = now_us;
+        for (auto& peer : peers_) {
+            if (!peer.occupied) {
+                continue;
+            }
+
+            if (sessions_.is_owner(peer.peer_id) &&
+                !peer.heartbeat.fresh(peer.peer_id, now_us)) {
+                release_owner(peer.peer_id);
+            }
+            publish_status(peer, now_us, callbacks);
+        }
+    }
+
+    /** @brief Must be called when the transport closes or discards a DTLS peer. */
+    void transport_closed(
+        const std::uint32_t peer_id,
+        const WifiLinkCallbacks& callbacks) noexcept
+    {
+        if (peer_id == 0U) {
+            return;
+        }
+        release_owner(peer_id);
+        if (PeerState* peer = find_peer(peer_id); peer != nullptr) {
+            *peer = PeerState{};
+            peer->heartbeat = HeartbeatMonitor(config_.heartbeat);
+        }
+        publish_all_status(last_now_us_, callbacks);
+    }
+
+    [[nodiscard]] msg::LinkStatus link_status(
+        const std::uint32_t peer_id,
+        const std::uint64_t now_us) const noexcept
+    {
+        const PeerState* peer = find_peer(peer_id);
+        if (peer == nullptr || now_us == 0U) {
+            return {};
+        }
+        return make_link_status(*peer, now_us);
+    }
+
+private:
+    struct PeerState final {
+        std::uint32_t peer_id{0U};
+        MavlinkParser parser{};
+        MavlinkSequenceTracker sequence{};
+        HeartbeatMonitor heartbeat{};
+        std::int8_t rssi_dbm{0};
+        bool rssi_valid{false};
+        bool occupied{false};
+    };
+
+    struct DispatchContext final {
+        WifiLink* self{nullptr};
+        PeerState* peer{nullptr};
+        std::uint64_t received_at_us{0U};
+        const WifiLinkCallbacks* callbacks{nullptr};
+    };
+
+    [[nodiscard]] PeerState* find_peer(const std::uint32_t peer_id) noexcept
+    {
+        for (auto& peer : peers_) {
+            if (peer.occupied && peer.peer_id == peer_id) {
+                return &peer;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] const PeerState* find_peer(
+        const std::uint32_t peer_id) const noexcept
+    {
+        for (const auto& peer : peers_) {
+            if (peer.occupied && peer.peer_id == peer_id) {
+                return &peer;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] PeerState* allocate_peer(const std::uint32_t peer_id) noexcept
+    {
+        for (auto& peer : peers_) {
+            if (!peer.occupied) {
+                peer = PeerState{};
+                peer.peer_id = peer_id;
+                peer.heartbeat = HeartbeatMonitor(config_.heartbeat);
+                peer.occupied = true;
+                return &peer;
+            }
+        }
+        return nullptr;
+    }
+
+    static void dispatch_message(
+        void* context,
+        const mavlink_message_t& message) noexcept
+    {
+        auto* dispatch = static_cast<DispatchContext*>(context);
+        if (dispatch == nullptr || dispatch->self == nullptr ||
+            dispatch->peer == nullptr || dispatch->callbacks == nullptr) {
+            return;
+        }
+        dispatch->self->handle_message(
+            *dispatch->peer, message, dispatch->received_at_us,
+            *dispatch->callbacks);
+    }
+
+    void handle_message(
+        PeerState& peer,
+        const mavlink_message_t& message,
+        const std::uint64_t now_us,
+        const WifiLinkCallbacks& callbacks) noexcept
+    {
+        const SequenceObservation sequence = peer.sequence.observe(message.seq);
+        if (sequence.status != SequenceStatus::Accepted) {
+            return;
+        }
+
+        if (message.msgid == MAVLINK_MSG_ID_HEARTBEAT) {
+            (void)peer.heartbeat.observe(peer.peer_id, message, now_us);
+            return;
+        }
+
+        // COMMAND_LONG is acknowledged even before a fresh heartbeat exists,
+        // but no control action is accepted until that heartbeat is fresh.
+        if (message.msgid == MAVLINK_MSG_ID_COMMAND_LONG) {
+            handle_command(peer, message, sequence.extended_sequence,
+                           now_us, callbacks);
+            return;
+        }
+
+        if (!peer.heartbeat.fresh(peer.peer_id, now_us)) {
+            return;
+        }
+
+        if (message.msgid == MAVLINK_MSG_ID_MANUAL_CONTROL) {
+            if (!sessions_.is_owner(peer.peer_id) ||
+                callbacks.publish_manual_control == nullptr) {
+                return;
+            }
+
+            msg::ManualControlInput input{};
+            const MappingStatus result = MavlinkMessageMapper::manual_control(
+                message, config_.target, peer.peer_id,
+                sequence.extended_sequence, now_us, input);
+            if (result == MappingStatus::Accepted) {
+                (void)callbacks.publish_manual_control(callbacks.context, input);
+            }
+        }
+    }
+
+    void handle_command(
+        PeerState& peer,
+        const mavlink_message_t& message,
+        const std::uint32_t extended_sequence,
+        const std::uint64_t now_us,
+        const WifiLinkCallbacks& callbacks) noexcept
+    {
+        mavlink_command_long_t wire{};
+        mavlink_msg_command_long_decode(&message, &wire);
+
+        // Do not respond to commands addressed to another system/component.
+        if (wire.target_system != config_.target.system_id ||
+            (wire.target_component != 0U &&
+             wire.target_component != config_.target.component_id)) {
+            return;
+        }
+
+        if (!peer.heartbeat.fresh(peer.peer_id, now_us)) {
+            send_ack(peer.peer_id, message, wire.command,
+                     MAV_RESULT_TEMPORARILY_REJECTED, callbacks);
+            return;
+        }
+
+        if (wire.command == MAV_CMD_USER_1) {
+            msg::VehicleCommand claim{};
+            const MappingStatus mapped = MavlinkMessageMapper::command_long(
+                message, config_.target, peer.peer_id,
+                extended_sequence, now_us, claim);
+            if (mapped != MappingStatus::Accepted) {
+                send_ack(peer.peer_id, message, wire.command,
+                         result_for_mapping(mapped), callbacks);
+                return;
+            }
+
+            const ControlClaimResult result = sessions_.claim(
+                peer.peer_id, true,
+                peer.heartbeat.fresh(peer.peer_id, now_us));
+            if (result == ControlClaimResult::Granted ||
+                result == ControlClaimResult::AlreadyOwner) {
+                awaiting_takeover_ = false;
+                send_ack(peer.peer_id, message, wire.command,
+                         MAV_RESULT_ACCEPTED, callbacks);
+            } else if (result == ControlClaimResult::HeartbeatMissing) {
+                send_ack(peer.peer_id, message, wire.command,
+                         MAV_RESULT_TEMPORARILY_REJECTED, callbacks);
+            } else {
+                send_ack(peer.peer_id, message, wire.command,
+                         MAV_RESULT_NOT_IN_CONTROL, callbacks);
+            }
+            return;
+        }
+
+        if (!sessions_.is_owner(peer.peer_id)) {
+            send_ack(peer.peer_id, message, wire.command,
+                     MAV_RESULT_NOT_IN_CONTROL, callbacks);
+            return;
+        }
+
+        msg::VehicleCommand command{};
+        const MappingStatus mapped = MavlinkMessageMapper::command_long(
+            message, config_.target, peer.peer_id,
+            extended_sequence, now_us, command);
+        if (mapped != MappingStatus::Accepted) {
+            send_ack(peer.peer_id, message, wire.command,
+                     result_for_mapping(mapped), callbacks);
+            return;
+        }
+
+        const bool queued = callbacks.publish_vehicle_command != nullptr &&
+            callbacks.publish_vehicle_command(callbacks.context, command);
+        send_ack(peer.peer_id, message, wire.command,
+                 queued ? MAV_RESULT_ACCEPTED : MAV_RESULT_TEMPORARILY_REJECTED,
+                 callbacks);
+    }
+
+    [[nodiscard]] static std::uint8_t result_for_mapping(
+        const MappingStatus status) noexcept
+    {
+        switch (status) {
+        case MappingStatus::Accepted:
+            return MAV_RESULT_ACCEPTED;
+        case MappingStatus::UnsupportedCommand:
+            return MAV_RESULT_UNSUPPORTED;
+        case MappingStatus::InvalidPeer:
+        case MappingStatus::InvalidAxis:
+        case MappingStatus::InvalidParameter:
+        case MappingStatus::WrongMessage:
+        case MappingStatus::WrongTarget:
+        default:
+            return MAV_RESULT_DENIED;
+        }
+    }
+
+    void send_ack(
+        const std::uint32_t peer_id,
+        const mavlink_message_t& request,
+        const std::uint16_t command,
+        const std::uint8_t result,
+        const WifiLinkCallbacks& callbacks) const noexcept
+    {
+        if (callbacks.send_mavlink == nullptr) {
+            return;
+        }
+        mavlink_message_t acknowledgement{};
+        (void)mavlink_msg_command_ack_pack(
+            config_.target.system_id, config_.target.component_id,
+            &acknowledgement, command, result, UINT8_MAX, 0,
+            request.sysid, request.compid);
+        callbacks.send_mavlink(
+            callbacks.context, peer_id, acknowledgement);
+    }
+
+    void release_owner(const std::uint32_t peer_id) noexcept
+    {
+        if (sessions_.release(peer_id)) {
+            awaiting_takeover_ = true;
+        }
+    }
+
+    [[nodiscard]] msg::LinkStatus make_link_status(
+        const PeerState& peer,
+        const std::uint64_t now_us) const noexcept
+    {
+        msg::LinkStatus status{};
+        status.timestamp = now_us;
+        status.timestamp_sample = peer.heartbeat.last_heartbeat_us();
+        status.rssi_dbm = peer.rssi_dbm;
+        status.signal_quality = RssiClassifier::classify(
+            peer.rssi_dbm, peer.rssi_valid, config_.rssi);
+        status.heartbeat_valid = peer.heartbeat.fresh(peer.peer_id, now_us);
+        status.connected = status.heartbeat_valid;
+        status.active_client_id = sessions_.is_owner(peer.peer_id)
+            ? peer.peer_id : 0U;
+        status.awaiting_takeover = awaiting_takeover_;
+        const std::uint64_t age = peer.heartbeat.age_us(now_us);
+        if (age != std::numeric_limits<std::uint64_t>::max()) {
+            status.comms_lost_ms = static_cast<std::uint32_t>(
+                std::min<std::uint64_t>(age / 1000U, UINT32_MAX));
+        }
+        status.valid = true;
+        return status;
+    }
+
+    void publish_status(
+        const PeerState& peer,
+        const std::uint64_t now_us,
+        const WifiLinkCallbacks& callbacks) const noexcept
+    {
+        if (callbacks.publish_link_status == nullptr) {
+            return;
+        }
+        callbacks.publish_link_status(
+            callbacks.context, peer.peer_id,
+            make_link_status(peer, now_us));
+    }
+
+    void publish_all_status(
+        const std::uint64_t now_us,
+        const WifiLinkCallbacks& callbacks) const noexcept
+    {
+        if (now_us == 0U) {
+            return;
+        }
+        for (const auto& peer : peers_) {
+            if (peer.occupied) {
+                publish_status(peer, now_us, callbacks);
+            }
+        }
+    }
+
+    WifiLinkConfig config_{};
+    std::array<PeerState, kMaxWifiLinkPeers> peers_{};
+    ControlSessionManager sessions_{};
+    std::uint64_t last_now_us_{0U};
+    bool valid_config_{false};
+    bool awaiting_takeover_{false};
+};
+
 } // namespace shahbaz::modules::wifi_link

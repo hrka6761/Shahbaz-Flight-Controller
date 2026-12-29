@@ -1,5 +1,27 @@
 # Wi-Fi Link Core
 
-The host-testable core tracks one authenticated control owner, enforces per-session monotonic sequence numbers through an injected `Authenticator`, records authenticated heartbeat age, and classifies RSSI with configurable thresholds. A second Wi-Fi client may connect at transport level but cannot control while another session owns control. Critical RSSI is status only and does not trigger landing.
+The Wi-Fi application layer uses MAVLink 2 with the upstream common dialect. WifiLink.hpp owns only fixed-memory application policy; it does not implement a UDP packet format, key exchange, authentication tags, encryption, or a replay window.
 
-No cryptographic algorithm or key exchange is implemented here. Production must inject a reviewed keyed authenticator and coordinate packet canonicalization, tag format, nonce/session establishment, and authenticated handshake with the app. CRC-16 alone is not authentication. Telemetry payload framing and actual SoftAP/UDP transport integration remain outstanding.
+## Trust boundary
+
+The platform transport (T8.4) must complete DTLS 1.2 authentication and decryption before calling WifiLink::receive. The caller supplies an opaque non-zero peer ID that is unique for the lifetime of that authenticated DTLS session. Plain UDP or unauthenticated peer data is rejected. Every peer has independent parser, sequence and heartbeat state.
+
+transport_closed must be called when the DTLS session closes. tick must be called periodically with the Flight Controller's monotonic microsecond clock. DTLS remains responsible for confidentiality, peer authentication and datagram replay protection.
+
+## Application policy
+
+- At most two authenticated peers are retained concurrently. Both may observe while connected, but only one may own control.
+- A peer becomes connected only after a fresh HEARTBEAT from a MAVLink GCS (MAV_TYPE_GCS plus MAV_AUTOPILOT_INVALID).
+- The first peer with a fresh heartbeat to issue COMMAND_LONG / MAV_CMD_USER_1 with param1 = 1 claims control. Parameters 2–7 must be zero or NaN. A later peer receives COMMAND_ACK / MAV_RESULT_NOT_IN_CONTROL.
+- Only the owner may issue MANUAL_CONTROL or flight commands. Manual input is mapped using MAVLink axes (x pitch, y roll, r yaw) and Shahbaz's normalized [0,1] multicopter throttle.
+- COMMAND_LONG requests are mapped to VehicleCommand and acknowledged with the standard MAVLink COMMAND_ACK. Unsupported and invalid commands receive standard MAVLink result codes.
+- Owner transport close or heartbeat expiry releases the lease and sets awaiting_takeover. A new fresh heartbeat plus a new explicit claim is required before control resumes.
+- RSSI thresholds have no radio-specific defaults. Until configured from measured board data, RSSI classification is Unknown. CRITICAL is informational and does not request landing.
+
+## Integration boundary
+
+WifiLinkCallbacks connect accepted ManualControlInput and VehicleCommand events to the firmware topic publisher and send generated MAVLink COMMAND_ACK messages back through the same authenticated peer transport. The actual ESP-IDF SoftAP/UDP/DTLS implementation, RSSI acquisition, task scheduling and Android interoperability belong to T8.4 and system integration; they are not claimed as implemented by this host-testable core.
+
+## Verification
+
+shahbaz_wifi_link_core_test covers unauthenticated ingress, heartbeat requirement, explicit owner claim, second-peer denial, control filtering, command acknowledgement, heartbeat expiry, transport close, fixed peer capacity and uncalibrated RSSI behavior. These Host tests do not prove DTLS operation or physical Wi-Fi behavior.
