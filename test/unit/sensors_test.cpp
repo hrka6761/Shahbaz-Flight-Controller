@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 #include <gtest/gtest.h>
 
@@ -65,8 +66,8 @@ TEST(DataValidator, RejectsNanInfOutOfRangeFutureAndStaleSamples)
     constexpr float minimum[1U]{-2.0F};
     constexpr float maximum[1U]{2.0F};
     const float valid[1U]{1.0F};
-    const float nan_value[1U]{NAN};
-    const float inf_value[1U]{INFINITY};
+    const float nan_value[1U]{std::numeric_limits<float>::quiet_NaN()};
+    const float inf_value[1U]{std::numeric_limits<float>::infinity()};
     const float outside[1U]{3.0F};
 
     EXPECT_TRUE(validator.check(valid, minimum, maximum, 1U, 100U, 100U));
@@ -76,6 +77,19 @@ TEST(DataValidator, RejectsNanInfOutOfRangeFutureAndStaleSamples)
     EXPECT_FALSE(validator.check(valid, minimum, maximum, 1U, 500U, 499U));
     EXPECT_FALSE(validator.check(valid, minimum, maximum, 1U, 600U, 300600U));
     EXPECT_FALSE(validator.is_healthy(300600U));
+}
+
+TEST(DataValidator, RejectsOutOfOrderSampleTimeButRecoversOnNextNewSample)
+{
+    DataValidator validator{};
+    constexpr float minimum[1U]{-10.0F};
+    constexpr float maximum[1U]{10.0F};
+    const float first[1U]{1.0F};
+    const float reordered[1U]{2.0F};
+    const float next[1U]{3.0F};
+    ASSERT_TRUE(validator.check(first, minimum, maximum, 1U, 100U, 100U));
+    EXPECT_FALSE(validator.check(reordered, minimum, maximum, 1U, 99U, 101U));
+    EXPECT_TRUE(validator.check(next, minimum, maximum, 1U, 102U, 102U));
 }
 
 TEST(DataValidator, MarksRepeatedValuesUnhealthyBeforeThreeHundredMilliseconds)
@@ -251,12 +265,12 @@ TEST(VehicleAirData, RequiresExplicitFreshReferenceAndRejectsBadPressureOrTemper
     EXPECT_TRUE(air.process(baro, 101U, output));
 
     baro.timestamp_sample = 200U;
-    baro.temperature_c = NAN;
+    baro.temperature_c = std::numeric_limits<float>::quiet_NaN();
     EXPECT_FALSE(air.process(baro, 200U, output));
     EXPECT_FALSE(output.valid);
 
     baro.temperature_c = 20.0F;
-    baro.pressure_pa = INFINITY;
+    baro.pressure_pa = std::numeric_limits<float>::infinity();
     EXPECT_FALSE(air.process(baro, 200U, output));
 
     baro.pressure_pa = 101325.0F;

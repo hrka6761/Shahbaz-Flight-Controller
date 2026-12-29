@@ -57,8 +57,8 @@ public:
             maximum == nullptr || count == 0U || count > last_values_.size() ||
             now_us < sample_time_us ||
             now_us - sample_time_us >= config_.max_age_us ||
-            (has_sample_ && (sample_time_us <= last_sample_time_us_ ||
-                             now_us < last_receive_time_us_))) {
+            (have_sample_time_ && sample_time_us <= last_sample_time_us_) ||
+            (has_sample_ && now_us < last_receive_time_us_)) {
             has_sample_ = false;
             return false;
         }
@@ -92,6 +92,7 @@ public:
         }
 
         last_sample_time_us_ = sample_time_us;
+        have_sample_time_ = true;
         last_receive_time_us_ = now_us;
         has_sample_ = true;
         return is_healthy(now_us);
@@ -114,6 +115,7 @@ public:
         last_change_time_us_ = 0U;
         initialized_ = false;
         has_sample_ = false;
+        have_sample_time_ = false;
     }
 
     void invalidate() noexcept { has_sample_ = false; }
@@ -127,6 +129,7 @@ private:
     std::uint64_t last_change_time_us_{0U};
     bool initialized_{false};
     bool has_sample_{false};
+    bool have_sample_time_{false};
 };
 
 struct SensorHealthStatus final {
