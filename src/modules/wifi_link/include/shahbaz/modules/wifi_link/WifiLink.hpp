@@ -23,7 +23,37 @@
 #include "shahbaz/modules/wifi_link/MavlinkSequenceTracker.hpp"
 #include "shahbaz/modules/wifi_link/RssiClassifier.hpp"
 
+namespace shahbaz::platform::esp32s3 {
+class DtlsServer;
+}
+
+namespace shahbaz::modules::wifi_link::testing {
+class PeerSessionFactory;
+}
+
 namespace shahbaz::modules::wifi_link {
+
+/**
+ * @brief Opaque proof that the platform DTLS server completed peer auth.
+ *
+ * Only the ESP32-S3 DTLS server may create a production instance, after a
+ * successful PSK handshake. Application code receives this handle and cannot
+ * assert authentication by passing a boolean. Host tests use a dedicated mock
+ * factory. The opaque ID must be unique for the lifetime of the DTLS session.
+ */
+class DtlsPeerSession final {
+public:
+    [[nodiscard]] constexpr std::uint32_t id() const noexcept { return id_; }
+
+private:
+    explicit constexpr DtlsPeerSession(const std::uint32_t id) noexcept
+        : id_(id) {}
+
+    std::uint32_t id_{0U};
+
+    friend class shahbaz::platform::esp32s3::DtlsServer;
+    friend class testing::PeerSessionFactory;
+};
 
 inline constexpr std::size_t kMaxWifiLinkPeers = 2U;
 // Cap each authenticated UDP datagram to four maximum-size MAVLink 2 frames.
@@ -47,7 +77,7 @@ struct WifiLinkConfig final {
 enum class WifiLinkReceiveStatus : std::uint8_t {
     Accepted,
     InvalidArgument,
-    Unauthenticated,
+    InvalidPeerSession,
     PeerCapacityExceeded,
     DatagramTooLarge,
     InvalidConfiguration
@@ -111,8 +141,7 @@ public:
     }
 
     [[nodiscard]] WifiLinkReceiveResult receive(
-        const std::uint32_t peer_id,
-        const bool dtls_authenticated,
+        const DtlsPeerSession& dtls_peer,
         const std::int8_t rssi_dbm,
         const bool rssi_valid,
         const std::uint8_t* datagram,
@@ -123,12 +152,12 @@ public:
         if (!valid_config_) {
             return {WifiLinkReceiveStatus::InvalidConfiguration, 0U};
         }
-        if (peer_id == 0U || datagram == nullptr || length == 0U ||
-            received_at_us == 0U) {
-            return {WifiLinkReceiveStatus::InvalidArgument, 0U};
+        const std::uint32_t peer_id = dtls_peer.id();
+        if (peer_id == 0U) {
+            return {WifiLinkReceiveStatus::InvalidPeerSession, 0U};
         }
-        if (!dtls_authenticated) {
-            return {WifiLinkReceiveStatus::Unauthenticated, 0U};
+        if (datagram == nullptr || length == 0U || received_at_us == 0U) {
+            return {WifiLinkReceiveStatus::InvalidArgument, 0U};
         }
         if (length > kMaxWifiDatagramBytes) {
             return {WifiLinkReceiveStatus::DatagramTooLarge, 0U};

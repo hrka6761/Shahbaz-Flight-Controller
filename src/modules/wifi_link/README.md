@@ -4,7 +4,7 @@ The Wi-Fi application layer uses MAVLink 2 with the upstream common dialect. Wif
 
 ## Trust boundary
 
-The platform transport (T8.4) must complete DTLS 1.2 authentication and decryption before calling WifiLink::receive. The caller supplies an opaque non-zero peer ID that is unique for the lifetime of that authenticated DTLS session. Plain UDP or unauthenticated peer data is rejected. Every peer has independent parser, sequence and heartbeat state.
+The platform transport (T8.4) must complete DTLS 1.2 authentication and decryption before calling WifiLink::receive. The API accepts a `DtlsPeerSession` handle rather than a caller-supplied authentication boolean. Only the platform ESP32-S3 `DtlsServer` may construct a production handle after a successful handshake; the opaque non-zero ID is unique for the lifetime of that session. Host tests use an explicit mock factory. Every peer has independent parser, sequence and heartbeat state. The first valid GCS HEARTBEAT also pins the MAVLink system/component IDs for that DTLS session.
 
 transport_closed must be called when the DTLS session closes. tick must be called periodically with the Flight Controller's monotonic microsecond clock. DTLS remains responsible for confidentiality, peer authentication and datagram replay protection.
 
@@ -40,4 +40,4 @@ The actual ESP-IDF SoftAP/UDP/DTLS implementation, RSSI acquisition, task schedu
 
 ## Verification
 
-shahbaz_wifi_link_core_test covers unauthenticated ingress, heartbeat requirement, explicit owner claim, second-peer denial, control filtering, command acknowledgement, heartbeat expiry, transport close, fixed peer capacity and uncalibrated RSSI behavior. These Host tests do not prove DTLS operation or physical Wi-Fi behavior.
+shahbaz_wifi_link_core_test covers invalid DTLS-session handles, heartbeat requirement, explicit owner claim, second-peer denial, control filtering, command acknowledgement, heartbeat expiry, transport close, fixed peer capacity and uncalibrated RSSI behavior. These Host tests do not prove DTLS operation or physical Wi-Fi behavior.

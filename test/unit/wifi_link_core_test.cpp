@@ -8,10 +8,28 @@
 #include "shahbaz/modules/wifi_link/WifiLink.hpp"
 #include "shahbaz/modules/wifi_link/MavlinkTelemetryEncoder.hpp"
 
+namespace shahbaz::modules::wifi_link::testing {
+class PeerSessionFactory final {
+public:
+    [[nodiscard]] static DtlsPeerSession established(
+        const std::uint32_t peer_id) noexcept
+    {
+        return DtlsPeerSession{peer_id};
+    }
+};
+} // namespace shahbaz::modules::wifi_link::testing
+
 namespace {
 
+using shahbaz::modules::wifi_link::DtlsPeerSession;
 using shahbaz::modules::wifi_link::WifiLink;
 using shahbaz::modules::wifi_link::kMaxWifiDatagramBytes;
+using shahbaz::modules::wifi_link::testing::PeerSessionFactory;
+
+[[nodiscard]] DtlsPeerSession make_dtls_peer(const std::uint32_t peer_id) noexcept
+{
+    return PeerSessionFactory::established(peer_id);
+}
 using shahbaz::modules::wifi_link::WifiLinkCallbacks;
 using shahbaz::modules::wifi_link::WifiLinkConfig;
 using shahbaz::modules::wifi_link::WifiLinkReceiveStatus;
@@ -166,8 +184,9 @@ void receive(WifiLink& link, const std::uint32_t peer_id,
              const std::int8_t rssi = -55)
 {
     ASSERT_GT(frame.length, 0U);
+    const auto session = make_dtls_peer(peer_id);
     const auto result = link.receive(
-        peer_id, true, rssi, true, frame.bytes.data(), frame.length,
+        session, rssi, true, frame.bytes.data(), frame.length,
         now_us, callbacks);
     EXPECT_EQ(result.status, WifiLinkReceiveStatus::Accepted);
     EXPECT_EQ(result.parsed_frames, 1U);
@@ -175,26 +194,29 @@ void receive(WifiLink& link, const std::uint32_t peer_id,
 
 } // namespace
 
-TEST(WifiLink, RejectsPlaintextAndInvalidDatagramsBeforeParsing)
+TEST(WifiLink, RejectsInvalidSessionAndDatagramsBeforeParsing)
 {
     auto link = make_link();
     Capture capture{};
     const auto callbacks = callbacks_for(capture);
     const auto heartbeat = make_heartbeat();
 
-    const auto plaintext = link.receive(
-        10U, false, -50, true, heartbeat.bytes.data(), heartbeat.length,
+    const auto invalid_session = make_dtls_peer(0U);
+    const auto rejected_session = link.receive(
+        invalid_session, -50, true, heartbeat.bytes.data(), heartbeat.length,
         1000000U, callbacks);
-    EXPECT_EQ(plaintext.status, WifiLinkReceiveStatus::Unauthenticated);
+    EXPECT_EQ(rejected_session.status, WifiLinkReceiveStatus::InvalidPeerSession);
 
+    const auto valid_session = make_dtls_peer(10U);
     const auto invalid = link.receive(
-        10U, true, -50, true, nullptr, heartbeat.length, 1000000U, callbacks);
+        valid_session, -50, true, nullptr, heartbeat.length,
+        1000000U, callbacks);
     EXPECT_EQ(invalid.status, WifiLinkReceiveStatus::InvalidArgument);
     EXPECT_FALSE(link.link_status(10U, 1000000U).valid);
 
     std::array<std::uint8_t, kMaxWifiDatagramBytes + 1U> oversized{};
     const auto too_large = link.receive(
-        10U, true, -50, true, oversized.data(), oversized.size(),
+        valid_session, -50, true, oversized.data(), oversized.size(),
         1000000U, callbacks);
     EXPECT_EQ(too_large.status, WifiLinkReceiveStatus::DatagramTooLarge);
     EXPECT_EQ(capture.manual_count, 0U);
