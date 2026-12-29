@@ -381,6 +381,20 @@ public:
         return platform::GpioStatus::Ok;
     }
 
+    platform::GpioStatus unregister_isr(const std::uint8_t pin) noexcept override
+    {
+        if (pin >= kPinCount) {
+            return platform::GpioStatus::InvalidPin;
+        }
+        if (isr_[pin] == nullptr) {
+            return platform::GpioStatus::InvalidState;
+        }
+        isr_[pin] = nullptr;
+        isr_context_[pin] = nullptr;
+        isr_edge_[pin] = platform::GpioEdge::Any;
+        return platform::GpioStatus::Ok;
+    }
+
 private:
     [[nodiscard]] bool is_configured(const std::uint8_t pin) const noexcept
     {
