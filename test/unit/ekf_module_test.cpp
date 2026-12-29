@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <string>
 
 #include <gtest/gtest.h>
 
@@ -424,8 +425,8 @@ TEST(EkfEstimator, SensorTimeoutClearsValidityInsteadOfHoldingStaleMeasurements)
     // Explicit invalid messages model a driver reporting an outage.
     imu = make_imu(14000U);
     ASSERT_TRUE(estimator.process(
-        imu, VehicleAirData{}, DistanceSensor{}, VehicleLandDetected{},
-        14000U, attitude, position));
+        imu, VehicleAirData{}, make_range(14000U, 2.1F, 100U, 2.0F),
+        VehicleLandDetected{}, 14000U, attitude, position));
     EXPECT_FALSE(position.z_valid);
     EXPECT_FALSE(position.hagl_valid);
     EXPECT_FALSE(position.valid);
@@ -545,8 +546,12 @@ TEST(EkfEstimator, FollowsAscentAndDescentTruthWithIndependentHagl)
     const float z_rms = std::sqrt(z_squared_error / static_cast<float>(sample_count));
     const float hagl_rms =
         std::sqrt(hagl_squared_error / static_cast<float>(sample_count));
+    RecordProperty("z_rms_m", std::to_string(z_rms));
+    RecordProperty("hagl_rms_m", std::to_string(hagl_rms));
     EXPECT_LT(z_rms, 0.03F);
     EXPECT_LT(hagl_rms, 0.01F);
+    EXPECT_GT(position.z_uncertainty_m, 0.0F);
+    EXPECT_GT(position.hagl_uncertainty_m, 0.0F);
 }
 
 TEST(EkfEstimator, FreshBarometerContinuesWhenTofTimesOut)
@@ -555,24 +560,29 @@ TEST(EkfEstimator, FreshBarometerContinuesWhenTofTimesOut)
     VehicleAttitude attitude{};
     VehicleLocalPosition position{};
 
+    const auto first_range = make_range(10000U, 0.6F);
     ASSERT_TRUE(estimator.process(
         make_imu(10000U), make_baro(10000U, 0.1F),
-        make_range(10000U, 0.6F), make_land(10000U),
+        first_range, make_land(10000U),
         10000U, attitude, position));
     ASSERT_TRUE(position.z_valid);
     ASSERT_TRUE(position.hagl_valid);
     const float previous_z = position.z_m;
 
-    ASSERT_TRUE(estimator.process(
-        make_imu(14000U), make_baro(14000U, 0.11F),
-        DistanceSensor{}, make_land(14000U, false),
-        14000U, attitude, position));
+    // Keep the last ToF topic snapshot unchanged while fresh barometer and
+    // IMU samples continue. HAGL must become invalid at the sensor timeout.
+    for (std::uint64_t timestamp = 14000U; timestamp <= 162000U;
+         timestamp += 4000U) {
+        ASSERT_TRUE(estimator.process(
+            make_imu(timestamp), make_baro(timestamp, 0.1F),
+            first_range, make_land(timestamp, false),
+            timestamp, attitude, position));
+    }
     EXPECT_TRUE(position.z_valid);
     EXPECT_FALSE(position.hagl_valid);
     EXPECT_TRUE(position.valid);
     EXPECT_LT(std::fabs(position.z_m - previous_z), 0.15F);
 }
-
 TEST(EkfEstimator, DoesNotInventHeightWhenBothSourcesAreUnavailable)
 {
     EkfEstimator estimator{};
