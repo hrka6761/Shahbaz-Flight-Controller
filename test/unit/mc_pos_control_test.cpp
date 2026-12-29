@@ -39,9 +39,6 @@ using shahbaz::test::HostMutex;
 using shahbaz::middleware::uorb::Topic;
 using shahbaz::middleware::work_queue::WorkQueue;
 using shahbaz::middleware::work_queue::WorkQueueStatus;
-constexpr float kPi=3.14159265358979323846F;
-float radians(const float d) noexcept { return d*kPi/180.0F; }
-
 VehicleLocalPosition position(const std::uint64_t t,const float z=0,const float vz=0,
                               const bool zv=true,const bool vzv=true) {
     VehicleLocalPosition p{}; p.timestamp=t; p.timestamp_sample=t;

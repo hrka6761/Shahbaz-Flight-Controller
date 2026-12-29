@@ -4,6 +4,7 @@
  */
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace shahbaz::modules::mc_pos_control {
