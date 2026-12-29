@@ -959,21 +959,21 @@ public:
         if ((input.altitude_valid &&
              !scale_signed(input.altitude_m, 1000.0, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max(), altitude_mm)) ||
             (input.barometer_valid &&
-             !scale_signed(input.baro_altitude_m, 1000.0, INT32_MIN, INT32_MAX,
+             !scale_signed(input.baro_altitude_m, 1000.0, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max(),
                            baro_altitude_mm)) ||
             (input.distance_valid &&
              !scale_unsigned(input.distance_m, 1000.0, std::numeric_limits<std::uint16_t>::max(), distance_mm)) ||
             (input.sht30_valid &&
              (!scale_signed(input.temperature_c, 100.0, std::numeric_limits<std::int16_t>::min(), std::numeric_limits<std::int16_t>::max(),
                             temperature_centi) ||
-              !scale_unsigned(input.humidity_percent, 100.0, UINT16_MAX,
+              !scale_unsigned(input.humidity_percent, 100.0, std::numeric_limits<std::uint16_t>::max(),
                               humidity_centi)))) return false;
         for (std::size_t i = 0U; i < 3U; ++i) {
             if (input.accel_valid &&
-                !scale_signed(input.accel_m_s2[i], 1000.0, INT16_MIN, INT16_MAX,
+                !scale_signed(input.accel_m_s2[i], 1000.0, std::numeric_limits<std::int16_t>::min(), std::numeric_limits<std::int16_t>::max(),
                               accel_milli[i])) return false;
             if (input.gyro_valid &&
-                !scale_signed(input.gyro_rad_s[i], 1000.0, INT16_MIN, INT16_MAX,
+                !scale_signed(input.gyro_rad_s[i], 1000.0, std::numeric_limits<std::int16_t>::min(), std::numeric_limits<std::int16_t>::max(),
                               gyro_milli[i])) return false;
         }
         if (input.link_valid &&
