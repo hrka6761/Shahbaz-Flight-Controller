@@ -514,3 +514,18 @@ TEST(WorkQueueRunner, WakesForIsrScheduledWork)
     EXPECT_EQ(runner.stop(500000U), shahbaz::platform::RtosStatus::Ok);
     task.join();
 }
+
+
+TEST(WorkQueue, IsrNotificationFailureLeavesWorkForPeriodicFallback)
+{
+    shahbaz::test::HostMutex mutex;
+    shahbaz::test::FakeClock clock;
+    WorkQueue queue{mutex};
+    OneShotFailNotify wakeup;
+    Probe item{queue, clock};
+
+    ASSERT_EQ(queue.attach_wakeup(wakeup), WorkQueueStatus::Ok);
+    EXPECT_EQ(item.ScheduleNowFromIsr(), WorkQueueStatus::WakeFailed);
+    EXPECT_TRUE(queue.run_one(clock.now()));
+    EXPECT_EQ(item.runs, 1U);
+}
