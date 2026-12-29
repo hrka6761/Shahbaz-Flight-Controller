@@ -114,6 +114,16 @@ public:
         condition_.notify_one();
         return platform::RtosStatus::Ok;
     }
+    platform::RtosStatus notify_from_isr() noexcept override
+    {
+        isr_notifications_.fetch_add(1U, std::memory_order_relaxed);
+        // Host fake models delivery semantics; it is not used from a real ISR.
+        return notify();
+    }
+    [[nodiscard]] std::uint32_t isr_notification_count() const noexcept
+    {
+        return isr_notifications_.load(std::memory_order_relaxed);
+    }
     platform::RtosStatus wait(
         const std::uint32_t timeout_us, std::uint32_t& value) noexcept override
     {
@@ -126,6 +136,7 @@ public:
         return platform::RtosStatus::Ok;
     }
 private:
+    std::atomic<std::uint32_t> isr_notifications_{0U};
     std::mutex mutex_;
     std::condition_variable condition_;
     std::uint32_t pending_{0U};
@@ -367,6 +378,20 @@ public:
             return platform::GpioStatus::InvalidState;
         }
         isr_[pin](isr_context_[pin]);
+        return platform::GpioStatus::Ok;
+    }
+
+    platform::GpioStatus unregister_isr(const std::uint8_t pin) noexcept override
+    {
+        if (pin >= kPinCount) {
+            return platform::GpioStatus::InvalidPin;
+        }
+        if (isr_[pin] == nullptr) {
+            return platform::GpioStatus::InvalidState;
+        }
+        isr_[pin] = nullptr;
+        isr_context_[pin] = nullptr;
+        isr_edge_[pin] = platform::GpioEdge::Any;
         return platform::GpioStatus::Ok;
     }
 

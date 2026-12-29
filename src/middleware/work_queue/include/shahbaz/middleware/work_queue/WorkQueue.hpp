@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -31,6 +32,8 @@ public:
     virtual void Run() noexcept = 0;
 
     [[nodiscard]] WorkQueueStatus ScheduleNow() noexcept;
+    /** @brief Queues this item without taking the queue mutex; requires a started ISR-capable runner. */
+    [[nodiscard]] WorkQueueStatus ScheduleNowFromIsr() noexcept;
     [[nodiscard]] WorkQueueStatus ScheduleDelayed(platform::hrt_abstime delay_us) noexcept;
     [[nodiscard]] WorkQueueStatus ScheduleOnInterval(platform::hrt_abstime interval_us) noexcept;
     [[nodiscard]] WorkQueueStatus ScheduleClear() noexcept;
@@ -56,6 +59,8 @@ private:
     bool queued_{false};
     bool running_{false};
     bool cancel_after_run_{false};
+    // ISR producer path; accessed atomically without WorkQueue::mutex_.
+    std::atomic<bool> isr_pending_{false};
 };
 
 /**
@@ -64,13 +69,24 @@ private:
  * One consumer may call run_one(); concurrent consumers are rejected. WorkItem
  * lifetime remains the owner's responsibility: an item must not be destroyed
  * while Run() is executing. Scheduling and cancellation may be called from
- * other task-context threads, but this API is not ISR-safe.
+ * other task-context threads. Only ScheduleNowFromIsr() is ISR-safe; clear(),
+ * destruction, and runner lifecycle changes require the interrupt source to be quiesced.
  */
 class WorkQueue final {
 public:
     static constexpr std::size_t kCapacity = 32U;
+    static constexpr std::size_t kIsrCapacity = 8U;
+    static_assert(std::atomic<WorkItem*>::is_always_lock_free,
+                  "ISR queue requires lock-free pointer atomics on the target");
+    static_assert(std::atomic<bool>::is_always_lock_free,
+                  "ISR queue requires lock-free boolean atomics on the target");
 
-    explicit WorkQueue(platform::Mutex& mutex) noexcept : mutex_(mutex) {}
+    explicit WorkQueue(platform::Mutex& mutex) noexcept : mutex_(mutex)
+    {
+        for (auto& slot : isr_items_) {
+            slot.store(nullptr, std::memory_order_relaxed);
+        }
+    }
 
     /** @brief Enqueue a one-shot item at an absolute monotonic deadline. */
     [[nodiscard]] WorkQueueStatus schedule(
@@ -87,6 +103,7 @@ public:
             return WorkQueueStatus::InvalidArgument;
         }
         wakeup_ = &wakeup;
+        isr_wakeup_.store(&wakeup, std::memory_order_release);
         return WorkQueueStatus::Ok;
     }
 
@@ -95,10 +112,48 @@ public:
     {
         platform::LockGuard guard(mutex_);
         if (wakeup_ == &wakeup) {
+            isr_wakeup_.store(nullptr, std::memory_order_release);
             wakeup_ = nullptr;
         }
     }
 
+    /** @brief Lock-free bounded enqueue for an ISR; repeated pending events coalesce. */
+    [[nodiscard]] WorkQueueStatus schedule_from_isr(WorkItem& item) noexcept
+    {
+        if (&item.queue_ != this) {
+            return WorkQueueStatus::InvalidArgument;
+        }
+        platform::TaskNotify* const wakeup = isr_wakeup_.load(std::memory_order_acquire);
+        if (wakeup == nullptr) {
+            return WorkQueueStatus::WakeFailed;
+        }
+
+        bool expected_pending = false;
+        if (!item.isr_pending_.compare_exchange_strong(
+                expected_pending, true, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            return WorkQueueStatus::Ok;
+        }
+
+        bool inserted = false;
+        for (auto& slot : isr_items_) {
+            WorkItem* expected_item = nullptr;
+            if (slot.compare_exchange_strong(
+                    expected_item, &item, std::memory_order_release, std::memory_order_relaxed)) {
+                inserted = true;
+                break;
+            }
+        }
+        if (!inserted) {
+            item.isr_pending_.store(false, std::memory_order_release);
+            return WorkQueueStatus::Full;
+        }
+
+        return wakeup->notify_from_isr() == platform::RtosStatus::Ok
+            ? WorkQueueStatus::Ok
+            : WorkQueueStatus::WakeFailed;
+    }
+
+    /** @brief Clear pending and queued work. Disable the item's ISR source before calling. */
     [[nodiscard]] WorkQueueStatus clear(WorkItem& item) noexcept
     {
         platform::LockGuard guard(mutex_);
@@ -111,6 +166,15 @@ public:
                 item.queued_ = false;
                 found = true;
                 break;
+            }
+        }
+
+        for (auto& slot : isr_items_) {
+            WorkItem* expected_item = &item;
+            if (slot.compare_exchange_strong(
+                    expected_item, nullptr, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                item.isr_pending_.store(false, std::memory_order_release);
+                found = true;
             }
         }
 
@@ -136,8 +200,27 @@ public:
                 return false;
             }
 
+            for (auto& slot : isr_items_) {
+                WorkItem* pending = slot.exchange(nullptr, std::memory_order_acq_rel);
+                if (pending == nullptr) {
+                    continue;
+                }
+                pending->isr_pending_.store(false, std::memory_order_release);
+                selected = pending;
+                // An ISR wake must supersede a queued periodic fallback of the same item.
+                for (std::size_t i = 0U; i < kCapacity; ++i) {
+                    if (items_[i] == selected) {
+                        items_[i] = nullptr;
+                        due_[i] = 0U;
+                        selected->queued_ = false;
+                        break;
+                    }
+                }
+                break;
+            }
+
             std::size_t best = kCapacity;
-            for (std::size_t i = 0U; i < kCapacity; ++i) {
+            for (std::size_t i = 0U; selected == nullptr && i < kCapacity; ++i) {
                 if (items_[i] != nullptr &&
                     due_[i] <= now_us &&
                     (best == kCapacity || due_[i] < due_[best])) {
@@ -145,14 +228,16 @@ public:
                 }
             }
 
-            if (best == kCapacity) {
+            if (selected == nullptr && best == kCapacity) {
                 return false;
             }
 
-            selected = items_[best];
-            items_[best] = nullptr;
-            due_[best] = 0U;
-            selected->queued_ = false;
+            if (selected == nullptr) {
+                selected = items_[best];
+                items_[best] = nullptr;
+                due_[best] = 0U;
+                selected->queued_ = false;
+            }
             selected->running_ = true;
             selected->cancel_after_run_ = false;
             consumer_active_ = true;
@@ -320,6 +405,8 @@ private:
     std::array<WorkItem*, kCapacity> items_{};
     std::array<platform::hrt_abstime, kCapacity> due_{};
     platform::TaskNotify* wakeup_{nullptr};
+    std::atomic<platform::TaskNotify*> isr_wakeup_{nullptr};
+    std::array<std::atomic<WorkItem*>, kIsrCapacity> isr_items_{};
     bool consumer_active_{false};
 };
 
@@ -361,6 +448,11 @@ inline WorkQueueStatus WorkItem::ScheduleNow() noexcept
         return WorkQueueStatus::InvalidArgument;
     }
     return queue_.schedule_impl(*this, clock_now_(clock_context_), 0U);
+}
+
+inline WorkQueueStatus WorkItem::ScheduleNowFromIsr() noexcept
+{
+    return queue_.schedule_from_isr(*this);
 }
 
 inline WorkQueueStatus WorkItem::ScheduleDelayed(platform::hrt_abstime delay_us) noexcept

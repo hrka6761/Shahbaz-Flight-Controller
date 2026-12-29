@@ -22,6 +22,7 @@ public:
     platform::GpioStatus read(std::uint8_t pin, bool& high) const noexcept override;
     platform::GpioStatus register_isr(std::uint8_t pin, platform::GpioEdge edge,
                                       platform::GpioIsr callback, void* context) noexcept override;
+    platform::GpioStatus unregister_isr(std::uint8_t pin) noexcept override;
 
 private:
     struct IsrSlot { platform::GpioIsr callback{nullptr}; void* context{nullptr}; bool registered{false}; };
