@@ -338,7 +338,7 @@ target_include_directories(shahbaz_mavlink_message_mapping_test SYSTEM PRIVATE
 shahbaz_add_unit_test(shahbaz_wifi_link_core_test
     SOURCES wifi_link_core_test.cpp)
 target_include_directories(shahbaz_wifi_link_core_test PRIVATE
-    "\${CMAKE_CURRENT_LIST_DIR}/../../msg"
-    "\${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
 target_include_directories(shahbaz_wifi_link_core_test SYSTEM PRIVATE
-    "\${CMAKE_CURRENT_LIST_DIR}/../../third_party/mavlink")
+    "${CMAKE_CURRENT_LIST_DIR}/../../third_party/mavlink")
