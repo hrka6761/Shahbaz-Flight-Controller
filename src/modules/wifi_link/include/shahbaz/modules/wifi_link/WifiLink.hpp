@@ -236,18 +236,37 @@ public:
         publish_all_status(now_us, callbacks);
     }
 
+    /**
+     * @brief Send a peer-specific telemetry message over that authenticated DTLS session.
+     *
+     * Use this for measurements such as RSSI that differ by station. Sensor
+     * telemetry shared by all stations may use broadcast_telemetry().
+     */
+    [[nodiscard]] bool send_telemetry_to_peer(
+        const DtlsPeerSession& dtls_peer,
+        const mavlink_message_t& message,
+        const std::uint64_t now_us,
+        const WifiLinkCallbacks& callbacks) const noexcept
+    {
+        const std::uint32_t peer_id = dtls_peer.id();
+        if (peer_id == 0U || !outbound_message_valid(message, now_us, callbacks)) {
+            return false;
+        }
+        const PeerState* peer = find_peer(peer_id);
+        if (peer == nullptr || !peer->heartbeat.fresh(peer_id, now_us)) {
+            return false;
+        }
+        callbacks.send_mavlink(callbacks.context, peer_id, message);
+        return true;
+    }
+
     /** @brief Send telemetry to every authenticated peer with a fresh heartbeat. */
     [[nodiscard]] std::size_t broadcast_telemetry(
         const mavlink_message_t& message,
         const std::uint64_t now_us,
         const WifiLinkCallbacks& callbacks) const noexcept
     {
-        if (!valid_config_ || now_us == 0U ||
-            message.magic != MAVLINK_STX || message.len == 0U ||
-            message.sysid != config_.target.system_id ||
-            message.compid != config_.target.component_id ||
-            message.incompat_flags != 0U ||
-            callbacks.send_mavlink == nullptr) {
+        if (!outbound_message_valid(message, now_us, callbacks)) {
             return 0U;
         }
 
@@ -290,6 +309,19 @@ private:
         std::uint64_t received_at_us{0U};
         const WifiLinkCallbacks* callbacks{nullptr};
     };
+
+    [[nodiscard]] bool outbound_message_valid(
+        const mavlink_message_t& message,
+        const std::uint64_t now_us,
+        const WifiLinkCallbacks& callbacks) const noexcept
+    {
+        return valid_config_ && now_us != 0U &&
+               message.magic == MAVLINK_STX && message.len != 0U &&
+               message.sysid == config_.target.system_id &&
+               message.compid == config_.target.component_id &&
+               message.incompat_flags == 0U &&
+               callbacks.send_mavlink != nullptr;
+    }
 
     [[nodiscard]] PeerState* find_peer(const std::uint32_t peer_id) noexcept
     {

@@ -96,6 +96,7 @@ struct Capture final {
     std::array<std::uint32_t, 8U> ack_peers{};
     std::array<std::uint32_t, 8U> telemetry_peers{};
     std::array<std::uint32_t, 8U> telemetry_message_ids{};
+    std::array<float, 8U> telemetry_float_values{};
     std::array<shahbaz::msg::LinkStatus, 8U> links{};
     std::array<std::uint32_t, 8U> link_peers{};
     std::size_t manual_count{0U};
@@ -142,8 +143,14 @@ void send_mavlink(void* context, const std::uint32_t peer_id,
         return;
     }
     if (capture.telemetry_count < capture.telemetry_peers.size()) {
-        capture.telemetry_peers[capture.telemetry_count] = peer_id;
-        capture.telemetry_message_ids[capture.telemetry_count] = message.msgid;
+        const std::size_t index = capture.telemetry_count;
+        capture.telemetry_peers[index] = peer_id;
+        capture.telemetry_message_ids[index] = message.msgid;
+        if (message.msgid == MAVLINK_MSG_ID_NAMED_VALUE_FLOAT) {
+            mavlink_named_value_float_t named{};
+            mavlink_msg_named_value_float_decode(&message, &named);
+            capture.telemetry_float_values[index] = named.value;
+        }
         ++capture.telemetry_count;
     }
 }
@@ -445,6 +452,42 @@ TEST(WifiLink, ExpiresRssiMeasurementIndependentlyFromHeartbeat)
     EXPECT_EQ(status.rssi_dbm, 0);
 }
 
+
+TEST(WifiLink, SendsPeerSpecificRssiOnlyToItsOwningStation)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks, -52);
+    receive(link, 20U, make_heartbeat(), 1000100U, callbacks, -73);
+
+    shahbaz::modules::wifi_link::MavlinkIdentity identity{};
+    mavlink_message_t peer10_rssi{};
+    mavlink_message_t peer20_rssi{};
+    const auto peer10_status = link.link_status(10U, 1000200U);
+    const auto peer20_status = link.link_status(20U, 1000200U);
+    ASSERT_TRUE(shahbaz::modules::wifi_link::MavlinkTelemetryEncoder::wifi_rssi(
+        peer10_status, 1000200U, identity, peer10_rssi));
+    ASSERT_TRUE(shahbaz::modules::wifi_link::MavlinkTelemetryEncoder::wifi_rssi(
+        peer20_status, 1000200U, identity, peer20_rssi));
+
+    EXPECT_TRUE(link.send_telemetry_to_peer(
+        make_dtls_peer(10U), peer10_rssi, 1000200U, callbacks));
+    ASSERT_EQ(capture.telemetry_count, 1U);
+    EXPECT_EQ(capture.telemetry_peers[0U], 10U);
+    EXPECT_EQ(capture.telemetry_message_ids[0U], MAVLINK_MSG_ID_NAMED_VALUE_FLOAT);
+    EXPECT_FLOAT_EQ(capture.telemetry_float_values[0U], -52.0F);
+
+    EXPECT_TRUE(link.send_telemetry_to_peer(
+        make_dtls_peer(20U), peer20_rssi, 1000200U, callbacks));
+    ASSERT_EQ(capture.telemetry_count, 2U);
+    EXPECT_EQ(capture.telemetry_peers[1U], 20U);
+    EXPECT_FLOAT_EQ(capture.telemetry_float_values[1U], -73.0F);
+
+    EXPECT_FALSE(link.send_telemetry_to_peer(
+        make_dtls_peer(30U), peer10_rssi, 1000200U, callbacks));
+}
 
 TEST(WifiLink, BroadcastRejectsNonV2OrForeignSystemTelemetry)
 {
