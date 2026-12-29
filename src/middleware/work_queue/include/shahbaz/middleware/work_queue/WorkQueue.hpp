@@ -76,6 +76,10 @@ class WorkQueue final {
 public:
     static constexpr std::size_t kCapacity = 32U;
     static constexpr std::size_t kIsrCapacity = 8U;
+    static_assert(std::atomic<WorkItem*>::is_always_lock_free,
+                  "ISR queue requires lock-free pointer atomics on the target");
+    static_assert(std::atomic<bool>::is_always_lock_free,
+                  "ISR queue requires lock-free boolean atomics on the target");
 
     explicit WorkQueue(platform::Mutex& mutex) noexcept : mutex_(mutex)
     {
