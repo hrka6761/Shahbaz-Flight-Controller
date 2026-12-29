@@ -254,6 +254,10 @@ public:
                 const float gate = config_.jump_base_gate_m +
                     config_.jump_rate_error_m_s * dt_s + 3.0F * combined_sigma;
                 if (std::fabs(measured_delta - expected_delta) > gate) {
+                    // A rejected return must not remain usable as HAGL or z.
+                    output.hagl_m = msg::kInvalidFloat;
+                    output.hagl_variance_m2 = msg::kInvalidFloat;
+                    output.hagl_valid = false;
                     output.rejected_kinematic_jump = true;
                     return output;
                 }

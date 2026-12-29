@@ -17,6 +17,17 @@ struct HeightBiasConfig final {
     float max_abs_bias_m{5.0F};
     float max_temperature_slope_m_per_c{0.05F};
     float temperature_reference_min_delta_c{0.5F};
+
+    [[nodiscard]] bool valid() const noexcept
+    {
+        return std::isfinite(learning_alpha) && learning_alpha > 0.0F &&
+               learning_alpha <= 1.0F && std::isfinite(max_abs_bias_m) &&
+               max_abs_bias_m > 0.0F &&
+               std::isfinite(max_temperature_slope_m_per_c) &&
+               max_temperature_slope_m_per_c >= 0.0F &&
+               std::isfinite(temperature_reference_min_delta_c) &&
+               temperature_reference_min_delta_c > 0.0F;
+    }
 };
 
 class HeightBiasEstimator final {
@@ -38,14 +49,7 @@ public:
 
     [[nodiscard]] bool valid_config() const noexcept
     {
-        return std::isfinite(config_.learning_alpha) &&
-               config_.learning_alpha > 0.0F && config_.learning_alpha <= 1.0F &&
-               std::isfinite(config_.max_abs_bias_m) &&
-               config_.max_abs_bias_m > 0.0F &&
-               std::isfinite(config_.max_temperature_slope_m_per_c) &&
-               config_.max_temperature_slope_m_per_c >= 0.0F &&
-               std::isfinite(config_.temperature_reference_min_delta_c) &&
-               config_.temperature_reference_min_delta_c > 0.0F;
+        return config_.valid();
     }
 
     [[nodiscard]] float correction_m(const float temperature_c) const noexcept
@@ -154,7 +158,7 @@ struct BaroHeightAidConfig final {
                std::isfinite(ground_effect_hagl_m) && ground_effect_hagl_m >= 0.0F &&
                std::isfinite(ground_effect_deadzone_m) && ground_effect_deadzone_m >= 0.0F &&
                std::isfinite(ground_effect_variance_scale) &&
-               ground_effect_variance_scale >= 1.0F && bias.learning_alpha > 0.0F;
+               ground_effect_variance_scale >= 1.0F && bias.valid();
     }
 };
 
@@ -189,6 +193,13 @@ public:
     }
     [[nodiscard]] HeightBiasEstimator& bias_estimator() noexcept { return bias_; }
 
+    void reset() noexcept
+    {
+        bias_.reset();
+        last_bias_sample_time_us_ = 0U;
+        have_bias_sample_time_ = false;
+    }
+
     [[nodiscard]] BaroHeightResult evaluate(
         const msg::VehicleAirData& sample,
         const std::uint64_t now_us,
@@ -214,12 +225,19 @@ public:
         }
 
         const float raw_z_down = -sample.baro_alt_rel_m;
-        (void)bias_.update(
-            raw_z_down,
-            predicted_z_down_at_sample_m,
-            sample.temperature_c,
-            ground_contact,
-            stationary);
+        // A WorkQueue may be woken by several independent topics for one sensor
+        // sample. Learn a thermal/pressure correction at most once per timestamp.
+        if (!have_bias_sample_time_ ||
+            sample.timestamp_sample > last_bias_sample_time_us_) {
+            (void)bias_.update(
+                raw_z_down,
+                predicted_z_down_at_sample_m,
+                sample.temperature_c,
+                ground_contact,
+                stationary);
+            last_bias_sample_time_us_ = sample.timestamp_sample;
+            have_bias_sample_time_ = true;
+        }
 
         float corrected_z_down = raw_z_down + bias_.correction_m(sample.temperature_c);
         float variance = config_.measurement_variance_m2;
@@ -258,6 +276,8 @@ public:
 private:
     BaroHeightAidConfig config_{};
     HeightBiasEstimator bias_{};
+    std::uint64_t last_bias_sample_time_us_{0U};
+    bool have_bias_sample_time_{false};
 };
 
 } // namespace shahbaz::modules::ekf
