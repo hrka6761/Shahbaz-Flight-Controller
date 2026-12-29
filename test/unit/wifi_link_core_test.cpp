@@ -31,6 +31,8 @@ static_assert(!std::is_copy_constructible<DtlsPeerSession>::value,
               "DTLS peer session capabilities must be move-only");
 static_assert(std::is_move_constructible<DtlsPeerSession>::value,
               "DTLS peer session capabilities must be movable");
+static_assert(!std::is_move_assignable<DtlsPeerSession>::value,
+              "DTLS peer session handles must not be overwritten");
 
 [[nodiscard]] DtlsPeerSession make_dtls_peer(const std::uint32_t peer_id) noexcept
 {

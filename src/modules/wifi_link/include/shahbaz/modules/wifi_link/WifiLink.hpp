@@ -51,14 +51,7 @@ public:
         other.id_ = 0U;
     }
 
-    DtlsPeerSession& operator=(DtlsPeerSession&& other) noexcept
-    {
-        if (this != &other) {
-            id_ = other.id_;
-            other.id_ = 0U;
-        }
-        return *this;
-    }
+    DtlsPeerSession& operator=(DtlsPeerSession&&) = delete;
 
     [[nodiscard]] constexpr std::uint32_t id() const noexcept { return id_; }
 
