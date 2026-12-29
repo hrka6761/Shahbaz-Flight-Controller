@@ -50,7 +50,12 @@ public:
         out.timestamp = timestamp_us;
         out.timestamp_sample = timestamp_sample_us;
         for (std::size_t axis = 0U; axis < 3U; ++axis) {
-            out.xyz_m_s2[axis] = static_cast<float>(raw[axis]) * scale_;
+            const float converted = static_cast<float>(raw[axis]) * scale_;
+            if (!std::isfinite(converted)) {
+                out = msg::SensorAccel{};
+                return false;
+            }
+            out.xyz_m_s2[axis] = converted;
             out.clipping = out.clipping || is_full_scale(raw[axis]);
         }
         out.valid = true;
@@ -103,7 +108,12 @@ public:
         out.timestamp = timestamp_us;
         out.timestamp_sample = timestamp_sample_us;
         for (std::size_t axis = 0U; axis < 3U; ++axis) {
-            out.xyz_rad_s[axis] = static_cast<float>(raw[axis]) * scale_;
+            const float converted = static_cast<float>(raw[axis]) * scale_;
+            if (!std::isfinite(converted)) {
+                out = msg::SensorGyro{};
+                return false;
+            }
+            out.xyz_rad_s[axis] = converted;
             out.clipping = out.clipping || is_full_scale(raw[axis]);
         }
         out.valid = true;
