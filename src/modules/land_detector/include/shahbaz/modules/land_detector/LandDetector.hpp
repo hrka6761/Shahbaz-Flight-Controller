@@ -158,9 +158,18 @@ public:
             contact_hysteresis_.reset();
         }
 
+        // Freefall is detected independently, but a confirmed ballistic
+        // interval must never be reclassified as ground contact (notably
+        // around the zero-vertical-speed point of an arc when ToF is absent).
+        const bool freefall_condition =
+            input.accel_norm < config_.freefall_accel_m_s2;
+        output.freefall = freefall_hysteresis_.update(
+            freefall_condition, now_us, config_.freefall_us);
+
         const bool near_ground = !input.tof_valid ||
                                  input.hagl_m <= config_.near_ground_m;
         const bool contact_condition =
+            !output.freefall &&
             std::fabs(input.vz_m_s) < config_.max_abs_vz &&
             input.thrust < config_.max_thrust_contact &&
             near_ground;
@@ -183,13 +192,6 @@ public:
         // resets the chain instead of preserving partial landing time.
         output.landed = landed_hysteresis_.update(
             output.maybe_landed, now_us, config_.landed_us);
-
-        // Freefall is a separate acceleration-based detector. It does not
-        // depend on the contact/maybe_landed/landed state machine.
-        const bool freefall_condition =
-            input.accel_norm < config_.freefall_accel_m_s2;
-        output.freefall = freefall_hysteresis_.update(
-            freefall_condition, now_us, config_.freefall_us);
 
         output.valid = true;
         last_sample_us_ = input.timestamp_sample;

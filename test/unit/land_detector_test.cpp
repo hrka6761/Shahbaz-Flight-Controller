@@ -275,6 +275,39 @@ TEST(LandDetector, FreefallIsIndependentFromTheLandingStateMachine)
     EXPECT_FALSE(output.landed);
 }
 
+TEST(LandDetector, ConfirmedFreefallCannotBecomeGroundContactAtApogee)
+{
+    Config config{};
+    config.contact_us = 100U;
+    config.contact_without_tof_us = 200U;
+    config.maybe_landed_us = 100U;
+    config.landed_us = 100U;
+    config.freefall_us = 100U;
+    MulticopterLandDetector detector{config};
+
+    EXPECT_FALSE(detector.update(
+        make_input(0U, 0.01F, false, 0.0F, 0.0F, 0.0F, 0.1F), 0U).freefall);
+    auto output = detector.update(
+        make_input(100U, 0.01F, false, 0.0F, 0.0F, 0.0F, 0.1F), 100U);
+    EXPECT_TRUE(output.freefall);
+    EXPECT_FALSE(output.ground_contact);
+    EXPECT_FALSE(output.maybe_landed);
+    EXPECT_FALSE(output.landed);
+
+    output = detector.update(
+        make_input(500U, 0.01F, false, 0.0F, 0.0F, 0.0F, 0.1F), 500U);
+    EXPECT_TRUE(output.freefall);
+    EXPECT_FALSE(output.ground_contact);
+    EXPECT_FALSE(output.landed);
+
+    // Once specific force returns to normal, a new no-ToF contact dwell starts.
+    output = detector.update(make_input(600U, 0.01F, false), 600U);
+    EXPECT_FALSE(output.freefall);
+    EXPECT_FALSE(output.ground_contact);
+    EXPECT_FALSE(detector.update(make_input(799U, 0.01F, false), 799U).ground_contact);
+    EXPECT_TRUE(detector.update(make_input(800U, 0.01F, false), 800U).ground_contact);
+}
+
 TEST(LandDetector, StaleAndFutureInputsClearEveryState)
 {
     Config config{};

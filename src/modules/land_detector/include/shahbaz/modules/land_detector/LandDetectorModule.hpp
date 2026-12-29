@@ -259,6 +259,7 @@ public:
             range_sample_.current_distance_m <= range_sample_.max_distance_m &&
             fresh(range_sample_.timestamp_sample, now_us,
                   config_.max_range_age_us) &&
+            (range_sample_.timestamp == 0U || now_us >= range_sample_.timestamp) &&
             range_sample_.timestamp_sample <= position_sample_.timestamp_sample &&
             position_sample_.timestamp_sample - range_sample_.timestamp_sample <=
                 config_.max_range_age_us &&
