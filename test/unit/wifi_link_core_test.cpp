@@ -377,8 +377,9 @@ TEST(WifiLink, EnforcesFixedPeerCapacity)
 
     receive(link, 10U, heartbeat, 1000000U, callbacks);
     receive(link, 20U, heartbeat, 1000100U, callbacks);
+    const auto third_session = make_dtls_peer(30U);
     const auto third = link.receive(
-        30U, true, -50, true, heartbeat.bytes.data(), heartbeat.length,
+        third_session, -50, true, heartbeat.bytes.data(), heartbeat.length,
         1000200U, callbacks);
     EXPECT_EQ(third.status, WifiLinkReceiveStatus::PeerCapacityExceeded);
 }
