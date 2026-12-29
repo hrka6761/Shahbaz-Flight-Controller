@@ -74,12 +74,13 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 - پیاده‌سازی MAVLink 2 common parser/encoder و mapping به پیام‌های داخلی شهباز؛ هستهٔ `WifiLink` در PR #27 اضافه شده است.
 - مدیریت مالکیت انحصاری بر اساس handle نوع‌دار DTLS peer، Heartbeat، source identity ثابت، RSSI و تازگی داده‌ها؛ core به‌صورت fixed-memory و single-executor طراحی شده است.
+- component مستقل `wifi_link` در ESP-IDF v5.4.4 build/link شود؛ `WifiLink.cpp` یک compile-time probe با static assertions دارد تا headers و کلاس‌های MAVLink روی toolchain واقعی ESP32-S3 کامپایل شوند. این probe اجرا نمی‌شود و اثبات runtime یا DTLS نیست.
 - unit/integration tests روی Host با DTLS peer mock؛ این mock فقط مرز API را می‌آزماید و اثبات DTLS یا امنیت transport نیست.
 - استفاده از کتابخانهٔ C رسمی MAVLink v2 و قفل‌کردن commit آن به‌صورت dependency ثابت.
 
 ### T8.4 — SoftAP، UDP و DTLS واقعی
 
-کلاس `DtlsPeerSession` در T7.1 فقط handle امن در مرز API را تعریف می‌کند؛ `DtlsServer` تولیدی هنوز در T8.4 ساخته نشده است. CI ساخت موجود ESP32-S3 فقط build فعلی firmware را بررسی می‌کند و به‌تنهایی اثبات نمی‌کند که transport DTLS یا Wi-Fi link در runtime سیم‌کشی شده‌اند.
+کلاس `DtlsPeerSession` در T7.1 فقط handle امن در مرز API را تعریف می‌کند؛ `DtlsServer` تولیدی هنوز در T8.4 ساخته نشده است. component `wifi_link` اکنون در ESP-IDF v5.4.4 build graph قرار دارد و `WifiLink.cpp` همراه encoderهای MAVLink کامپایل و به‌صورت `libwifi_link.a` لینک می‌شود؛ compile-time probe فقط سازگاری header/toolchain و اندازهٔ ثابت هسته را بررسی می‌کند. این probe در runtime فراخوانی نمی‌شود و اثبات اجرای Wi-Fi، SoftAP یا DTLS نیست.
 
 - پیاده‌سازی SoftAP رمزدار، UDP peer management و DTLS 1.2 server در `platform/esp32s3/`.
 - ارائهٔ یک secure peer transport به `wifi_link`؛ جزئیات socket/DTLS در ماژول policy قرار نمی‌گیرد.
@@ -97,7 +98,7 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 1. تست‌های Host برای MAVLink parser/encoder، mapping پیام‌ها، جهت محورها/واحدها، command ACK، مالکیت دو peer، قفل source identity، ارسال unicast تله‌متری هر peer، heartbeat expiry و invalid/stale telemetry پاس شوند.
 2. فقط API نوع‌دار `DtlsPeerSession` ورودی را بپذیرد؛ مسیر boolean/plaintext یا fallback ناامن در لایهٔ کاربردی وجود نداشته باشد.
-3. CI شامل Host ASan/UBSan، Middleware TSan و Build/Verify firmware فعلی ESP32-S3 موفق باشد. این build به‌تنهایی نباید به‌عنوان اثبات اجرای DTLS/SoftAP تلقی شود.
+3. CI شامل Host ASan/UBSan، Middleware TSan و Build/Verify firmware فعلی ESP32-S3 موفق باشد؛ `WifiLink.cpp` باید در component مستقل `wifi_link` واقعاً compile/link شود. این build به‌تنهایی نباید به‌عنوان اثبات اجرای DTLS/SoftAP تلقی شود.
 4. هیچ framing، crypto یا dialect اختصاصی در لایهٔ MAVLink ساخته نشود.
 
 ### تکمیل transport در T8.4 و Android

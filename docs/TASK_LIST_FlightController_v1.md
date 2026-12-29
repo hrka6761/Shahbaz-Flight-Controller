@@ -748,6 +748,7 @@
   4. داده‌های حسگر نامعتبر یا منقضی به‌عنوان live منتشر نشوند و کلاینت بتواند invalid/stale را تشخیص دهد.
   5. RSSI در وضعیت CRITICAL فقط هشدار دهد و `VehicleCommand` فرود تولید نکند.
   6. تمام پیام‌های v1 با MAVLink 2 dialect رسمی `common` parse/encode شوند؛ framing، crypto یا packet format اختصاصی وجود نداشته باشد.
+  7. component `wifi_link` در ESP-IDF v5.4.4 build و link شود؛ CI باید کامپایل `WifiLink.cpp` را تأیید کند، بدون آنکه این smoke test به‌عنوان اجرای runtime/DTLS گزارش شود.
 - **نوع تست:** Unit + Integration (Host + Mock secure datagram session)
 - **نیاز سخت‌افزاری:** ندارد.
 - **مستندات:** ایجاد `src/modules/wifi_link/README.md` بر اساس ADR-0001، شامل mapping پیام‌ها، محور/واحدها، heartbeat، مالکیت peer، telemetry validity و نرخ‌ها.
