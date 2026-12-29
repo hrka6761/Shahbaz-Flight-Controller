@@ -340,9 +340,10 @@ TEST(WifiLink, BroadcastsTelemetryOnlyToPeersWithFreshHeartbeat)
 
     shahbaz::msg::VehicleStatus vehicle{};
     vehicle.valid = true;
+    vehicle.timestamp_sample = 1000000U;
     mavlink_message_t telemetry{};
     ASSERT_TRUE(shahbaz::modules::wifi_link::MavlinkTelemetryEncoder::heartbeat(
-        vehicle, shahbaz::modules::wifi_link::MavlinkIdentity{}, telemetry));
+        vehicle, 1000200U, shahbaz::modules::wifi_link::MavlinkIdentity{}, telemetry));
 
     EXPECT_EQ(link.broadcast_telemetry(telemetry, 1000200U, callbacks), 2U);
     ASSERT_EQ(capture.telemetry_count, 2U);

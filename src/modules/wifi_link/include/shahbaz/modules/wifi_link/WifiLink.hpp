@@ -186,8 +186,7 @@ public:
         const WifiLinkCallbacks& callbacks) const noexcept
     {
         if (!valid_config_ || now_us == 0U ||
-            message.len == 0U || message.len > MAVLINK_MAX_PAYLOAD_LEN ||
-            callbacks.send_mavlink == nullptr) {
+            message.len == 0U || callbacks.send_mavlink == nullptr) {
             return 0U;
         }
 

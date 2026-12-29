@@ -16,12 +16,13 @@ TEST(MavlinkTelemetryEncoder, MapsHeartbeatArmingAndFailsafeState)
 {
     shahbaz::msg::VehicleStatus status{};
     status.valid = true;
+    status.timestamp_sample = 1000000U;
     status.arming_state = shahbaz::msg::ArmingState::Armed;
     status.failsafe = false;
 
     mavlink_message_t message{};
     ASSERT_TRUE(MavlinkTelemetryEncoder::heartbeat(
-        status, MavlinkIdentity{}, message));
+        status, 1100000U, MavlinkIdentity{}, message));
 
     mavlink_heartbeat_t decoded{};
     mavlink_msg_heartbeat_decode(&message, &decoded);
@@ -33,7 +34,7 @@ TEST(MavlinkTelemetryEncoder, MapsHeartbeatArmingAndFailsafeState)
 
     status.failsafe = true;
     ASSERT_TRUE(MavlinkTelemetryEncoder::heartbeat(
-        status, MavlinkIdentity{}, message));
+        status, 1100000U, MavlinkIdentity{}, message));
     mavlink_msg_heartbeat_decode(&message, &decoded);
     EXPECT_EQ(decoded.system_status, MAV_STATE_CRITICAL);
 }
@@ -53,7 +54,7 @@ TEST(MavlinkTelemetryEncoder, MapsHighresImuAxesAndUpdatedFields)
 
     mavlink_message_t message{};
     ASSERT_TRUE(MavlinkTelemetryEncoder::highres_imu(
-        sensor, MavlinkIdentity{}, message));
+        sensor, 1251000U, MavlinkIdentity{}, message));
     mavlink_highres_imu_t decoded{};
     mavlink_msg_highres_imu_decode(&message, &decoded);
 
@@ -82,7 +83,7 @@ TEST(MavlinkTelemetryEncoder, PreservesPartialImuValidity)
 
     mavlink_message_t message{};
     ASSERT_TRUE(MavlinkTelemetryEncoder::highres_imu(
-        sensor, MavlinkIdentity{}, message));
+        sensor, 1251000U, MavlinkIdentity{}, message));
     mavlink_highres_imu_t decoded{};
     mavlink_msg_highres_imu_decode(&message, &decoded);
 
@@ -101,7 +102,7 @@ TEST(MavlinkTelemetryEncoder, ConvertsPressureToHectopascalsAndTemperatureToCent
 
     mavlink_message_t message{};
     ASSERT_TRUE(MavlinkTelemetryEncoder::scaled_pressure(
-        baro, MavlinkIdentity{}, message));
+        baro, 1001000U, MavlinkIdentity{}, message));
     mavlink_scaled_pressure_t decoded{};
     mavlink_msg_scaled_pressure_decode(&message, &decoded);
 
@@ -122,7 +123,7 @@ TEST(MavlinkTelemetryEncoder, MarksUnavailableAltitudeFieldsAsNan)
 
     mavlink_message_t message{};
     ASSERT_TRUE(MavlinkTelemetryEncoder::altitude(
-        air, MavlinkIdentity{}, message));
+        air, 9001000U, MavlinkIdentity{}, message));
     mavlink_altitude_t decoded{};
     mavlink_msg_altitude_decode(&message, &decoded);
 
@@ -145,7 +146,7 @@ TEST(MavlinkTelemetryEncoder, MapsDownwardRangeToDistanceSensorCentimeters)
 
     mavlink_message_t message{};
     ASSERT_TRUE(MavlinkTelemetryEncoder::distance_sensor(
-        range, MavlinkIdentity{}, message));
+        range, 3457000U, MavlinkIdentity{}, message));
     mavlink_distance_sensor_t decoded{};
     mavlink_msg_distance_sensor_decode(&message, &decoded);
 
@@ -173,7 +174,7 @@ TEST(MavlinkTelemetryEncoder, MapsHygrometerCentiUnits)
 
     mavlink_message_t message{};
     ASSERT_TRUE(MavlinkTelemetryEncoder::hygrometer(
-        sensor, MavlinkIdentity{}, message));
+        sensor, 1000U, MavlinkIdentity{}, message));
     mavlink_hygrometer_sensor_t decoded{};
     mavlink_msg_hygrometer_sensor_decode(&message, &decoded);
 
@@ -187,12 +188,14 @@ TEST(MavlinkTelemetryEncoder, EncodesValidWifiRssiAsNamedValue)
     shahbaz::msg::LinkStatus link{};
     link.valid = true;
     link.connected = true;
+    link.heartbeat_valid = true;
+    link.timestamp = 1235000U;
     link.rssi_dbm = -53;
     link.signal_quality = shahbaz::msg::SignalQuality::Good;
 
     mavlink_message_t message{};
     ASSERT_TRUE(MavlinkTelemetryEncoder::wifi_rssi(
-        link, 1234U, MavlinkIdentity{}, message));
+        link, 1235000U, MavlinkIdentity{}, message));
     mavlink_named_value_float_t decoded{};
     mavlink_msg_named_value_float_decode(&message, &decoded);
 
@@ -202,7 +205,7 @@ TEST(MavlinkTelemetryEncoder, EncodesValidWifiRssiAsNamedValue)
 
     link.signal_quality = shahbaz::msg::SignalQuality::Unknown;
     EXPECT_FALSE(MavlinkTelemetryEncoder::wifi_rssi(
-        link, 1234U, MavlinkIdentity{}, message));
+        link, 1235000U, MavlinkIdentity{}, message));
 }
 
 TEST(MavlinkTelemetryEncoder, RejectsInvalidSourceSamplesAndIdentity)
@@ -215,12 +218,93 @@ TEST(MavlinkTelemetryEncoder, RejectsInvalidSourceSamplesAndIdentity)
     mavlink_message_t message{};
 
     EXPECT_FALSE(MavlinkTelemetryEncoder::scaled_pressure(
-        baro, MavlinkIdentity{0U, MAV_COMP_ID_AUTOPILOT1}, message));
+        baro, 1001000U, MavlinkIdentity{0U, MAV_COMP_ID_AUTOPILOT1}, message));
     EXPECT_FALSE(MavlinkTelemetryEncoder::scaled_pressure(
-        baro, MavlinkIdentity{}, message));
+        baro, 1001000U, MavlinkIdentity{}, message));
     baro.valid = false;
     EXPECT_FALSE(MavlinkTelemetryEncoder::scaled_pressure(
         baro, MavlinkIdentity{}, message));
 }
 
 } // namespace
+
+
+TEST(MavlinkTelemetryEncoder, RejectsStaleAndFutureSensorSamples)
+{
+    shahbaz::modules::wifi_link::TelemetryFreshnessConfig freshness{};
+    shahbaz::msg::SensorBaro baro{};
+    baro.valid = true;
+    baro.timestamp_sample = 1000000U;
+    baro.pressure_pa = 101325.0F;
+    baro.temperature_c = 20.0F;
+    mavlink_message_t message{};
+
+    EXPECT_TRUE(MavlinkTelemetryEncoder::scaled_pressure(
+        baro, 1020000U, MavlinkIdentity{}, message, freshness));
+    EXPECT_FALSE(MavlinkTelemetryEncoder::scaled_pressure(
+        baro, 1020001U, MavlinkIdentity{}, message, freshness));
+    EXPECT_FALSE(MavlinkTelemetryEncoder::scaled_pressure(
+        baro, 999999U, MavlinkIdentity{}, message, freshness));
+
+    shahbaz::msg::DistanceSensor range{};
+    range.valid = true;
+    range.timestamp_sample = 1000000U;
+    range.min_distance_m = 0.05F;
+    range.max_distance_m = 4.0F;
+    range.current_distance_m = 1.0F;
+    range.range_status = 0U;
+    range.signal_quality = 80U;
+    EXPECT_TRUE(MavlinkTelemetryEncoder::distance_sensor(
+        range, 1100000U, MavlinkIdentity{}, message, freshness));
+    EXPECT_FALSE(MavlinkTelemetryEncoder::distance_sensor(
+        range, 1100001U, MavlinkIdentity{}, message, freshness));
+}
+
+TEST(MavlinkTelemetryEncoder, RejectsStaleLinkAndDoesNotPublishOldRssi)
+{
+    shahbaz::msg::LinkStatus link{};
+    link.valid = true;
+    link.connected = true;
+    link.heartbeat_valid = true;
+    link.timestamp = 1000000U;
+    link.rssi_dbm = -60;
+    link.signal_quality = shahbaz::msg::SignalQuality::Weak;
+    mavlink_message_t message{};
+
+    EXPECT_TRUE(MavlinkTelemetryEncoder::wifi_rssi(
+        link, 1250000U, MavlinkIdentity{}, message));
+    EXPECT_FALSE(MavlinkTelemetryEncoder::wifi_rssi(
+        link, 1250001U, MavlinkIdentity{}, message));
+    EXPECT_FALSE(MavlinkTelemetryEncoder::wifi_rssi(
+        link, 999999U, MavlinkIdentity{}, message));
+}
+
+TEST(MavlinkTelemetryEncoder, EncodesFlightTimeAndThreeLevelWifiQuality)
+{
+    shahbaz::msg::VehicleStatus status{};
+    status.valid = true;
+    status.timestamp_sample = 1000000U;
+    status.flight_time_ms = 54321U;
+    mavlink_message_t message{};
+
+    ASSERT_TRUE(MavlinkTelemetryEncoder::flight_time(
+        status, 1100000U, MavlinkIdentity{}, message));
+    mavlink_named_value_int_t flight{};
+    mavlink_msg_named_value_int_decode(&message, &flight);
+    EXPECT_STREQ(flight.name, "FLIGHT_MS");
+    EXPECT_EQ(flight.value, 54321);
+
+    shahbaz::msg::LinkStatus link{};
+    link.valid = true;
+    link.connected = true;
+    link.heartbeat_valid = true;
+    link.timestamp = 2000000U;
+    link.signal_quality = shahbaz::msg::SignalQuality::Critical;
+
+    ASSERT_TRUE(MavlinkTelemetryEncoder::wifi_quality(
+        link, 2100000U, MavlinkIdentity{}, message));
+    mavlink_named_value_int_t quality{};
+    mavlink_msg_named_value_int_decode(&message, &quality);
+    EXPECT_STREQ(quality.name, "WIFI_QUAL");
+    EXPECT_EQ(quality.value, 3);
+}
