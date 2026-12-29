@@ -266,6 +266,13 @@ target_include_directories(shahbaz_control_allocator_module_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/control_allocation/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/control_allocator/include")
 
+shahbaz_add_unit_test(shahbaz_control_allocator_closed_loop_test
+    SOURCES control_allocator_closed_loop_test.cpp)
+target_include_directories(shahbaz_control_allocator_closed_loop_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/control_allocation/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/control_allocator/include")
+
 shahbaz_add_unit_test(shahbaz_wifi_link_test
     SOURCES wifi_link_test.cpp)
 target_include_directories(shahbaz_wifi_link_test PRIVATE
