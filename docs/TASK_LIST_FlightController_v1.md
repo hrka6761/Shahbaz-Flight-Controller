@@ -609,7 +609,7 @@
 - **شرح فنی:**
   - اشتراک Callback-محور روی `SensorCombined` (یا نرخ ژیروسکوپ کالیبره‌شده) روی `wq:rate_ctrl` برای کمترین تأخیر حلقه.
   - محاسبهٔ مشتق زاویه‌ای فیلترشده ($\dot{\omega}$) برای ترم D بدون نویز (الگوی `MulticopterRateControl` در PX4).
-  - استفاده از `RateControl` (`src/lib/pid/`), خواندن وضعیت اشباع از `ControlAllocator` و `landed` از `VehicleLandDetected`، و انتشار `VehicleTorqueSetpoint` و `VehicleThrustSetpoint`.
+  - استفاده از `RateControl` (`src/lib/pid/`)، خواندن وضعیت اشباع از `ControlAllocator` و `landed` از `VehicleLandDetected`، و انتشار `VehicleTorqueSetpoint`. مالکیت `VehicleThrustSetpoint` با کنترلر ارتفاع/موقعیت در T6.3 است؛ ماژول نرخ نباید collective thrust را تولید، صفر یا بازنویسی کند.
 - **محدوده تغییرات:** `src/modules/mc_rate_control/`, `test/unit/`.
 - **وابستگی‌ها:** `T2.1` (موضوع `ControlAllocatorStatus`), `T2.3`, `T2.4`, `T3.3`, `T5.1`, `T5.4` (موضوع `VehicleLandDetected`).
 - **روش TDD:**

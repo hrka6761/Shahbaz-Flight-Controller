@@ -1,5 +1,50 @@
 # Multicopter Rate Control
 
-The module wrapper validates fresh combined IMU and rate setpoints, computes angular acceleration from consecutive gyro samples, passes landed state and allocator saturation into the pure `RateControl`, and emits normalized `VehicleTorqueSetpoint`. Saturation direction is inferred from the current rate error and the allocator's per-axis limit bit.
+`RateControlCore` is the pure three-axis controller. It consumes
+calibrated body-FRD rates from `SensorCombined`, `VehicleRatesSetpoint`,
+`VehicleLandDetected` and `ControlAllocatorStatus`. Its P/I/FF terms use
+rate error; its D term uses a filtered derivative of measured angular rate.
+Directional allocator saturation blocks only integral growth farther into the
+active limit. `landed == true` resets the integral on every control
+step.
 
-The wrapper currently accepts messages as function arguments; uORB subscriptions, parameter updates, and measured end-to-end loop timing remain to be integrated.
+`RateControlModule` is a callback-driven `WorkItem` intended to run on
+the configured `wq:rate_ctrl` queue. uORB callbacks only schedule the
+work item. A new IMU sample is the only event that advances the PID state; a
+4 ms periodic wake expires stale inputs even if publishers stop. The module
+requires fresh gyro, rate setpoint, allocator status and land state, plus
+fresh arming and rate-control mode messages. Invalid/stale data, duplicate or
+out-of-order IMU timestamps, invalid `dt`, and time-alignment
+mismatch invalidate the torque output and reset controller history.
+
+`control_failure()` exposes the latched freshness/control fault.
+An optional `FaultReporter` callback is a non-blocking handoff to the
+Commander/health task and is called only on fault-state transitions. The
+recipient should enqueue the event into the Commander context, not block the
+rate loop or mutate Commander state concurrently.
+
+## Output ownership
+
+This module publishes `VehicleTorqueSetpoint` only. It deliberately
+does **not** publish `VehicleThrustSetpoint`: collective/vertical thrust
+is owned by the altitude/position controller (`T6.3`). Publishing a
+zero, held, or fabricated thrust vector from the rate loop could overwrite a
+valid collective command on the shared uORB topic. The control allocator consumes
+the independently published torque and thrust setpoints.
+
+## Timing, frames and safety
+
+Rates and angular acceleration use rad/s and rad/s² in body FRD. Torque is
+normalized and dimensionless until actuator calibration is defined. Timestamps
+are monotonic microseconds. The module never arms/disarms, changes motor output,
+or decides failsafe actuator behavior. When disarmed or when `rates_enabled`
+is false, it resets the integral and publishes an invalid torque snapshot.
+A stale gyro or required aiding/control input invalidates torque and reports a
+control fault; no previous torque is re-published as valid.
+
+Host tests cover the PID/FF equation, measured-rate D term, derivative filter,
+anti-windup for each saturation direction, landed/disarmed reset, invalid and
+stale data, timestamp ordering, WorkQueue scheduling, torque publication,
+periodic timeout, fault notification and recovery. The tests do not establish
+loop latency/jitter on the physical ESP32-S3; that measurement remains part of
+the later target bring-up and timing validation.
