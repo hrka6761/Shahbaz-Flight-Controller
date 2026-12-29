@@ -273,6 +273,25 @@ target_include_directories(shahbaz_control_allocator_closed_loop_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/control_allocation/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/control_allocator/include")
 
+shahbaz_add_unit_test(shahbaz_flight_control_closed_loop_integration_test
+    SOURCES flight_control_closed_loop_integration_test.cpp)
+target_include_directories(shahbaz_flight_control_closed_loop_integration_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/control_allocation/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/pid/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/systemlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/work_queue/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/control_allocator/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/aid_sources/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/core/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/flight_mode_manager/tasks/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_att_control/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_pos_control/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_rate_control/include")
+
 shahbaz_add_unit_test(shahbaz_wifi_link_test
     SOURCES wifi_link_test.cpp)
 target_include_directories(shahbaz_wifi_link_test PRIVATE
