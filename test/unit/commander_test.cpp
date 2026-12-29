@@ -62,3 +62,34 @@ TEST(Commander, ExplicitLandingDisarmsAndRecordsFlightTime)
     EXPECT_FALSE(commander.armed().armed);
     EXPECT_EQ(commander.status().flight_time_ms, 2U);
 }
+
+TEST(Commander, ActuatorOutputFaultIsLatchedAndRequestsFailsafe)
+{
+    Commander commander;
+    HealthResult healthy{};
+    ASSERT_TRUE(commander.arm(healthy, 10U));
+
+    shahbaz::msg::ActuatorOutputStatus fault{};
+    fault.timestamp = 20U;
+    fault.timestamp_sample = 19U;
+    fault.fault = shahbaz::msg::ActuatorOutputFault::StaleCommand;
+    fault.error_count = 1U;
+    fault.valid = true;
+    commander.handle_actuator_output_status(fault);
+
+    EXPECT_TRUE(commander.status().failsafe);
+    EXPECT_TRUE(commander.armed().force_failsafe);
+
+    FailsafeInput input{};
+    input.now = 30U;
+    commander.tick(input);
+    EXPECT_TRUE(commander.status().failsafe);
+    EXPECT_TRUE(commander.armed().force_failsafe);
+
+    fault.fault = shahbaz::msg::ActuatorOutputFault::None;
+    commander.handle_actuator_output_status(fault);
+    EXPECT_TRUE(commander.status().failsafe);
+    commander.disarm(40U);
+    commander.handle_actuator_output_status(fault);
+    EXPECT_FALSE(commander.armed().force_failsafe);
+}

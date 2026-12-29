@@ -44,6 +44,7 @@ enum class TopicId : std::uint16_t {
     LinkStatus = 25U,
     LedControl = 26U,
     ParameterUpdate = 27U,
+    ActuatorOutputStatus = 28U,
 };
 
 enum class SignalQuality : std::uint8_t { Unknown, Good, Weak, Critical };
@@ -255,6 +256,24 @@ struct ControlAllocatorStatus final {
     float limiting_scale{kInvalidFloat}; ///< Fraction of requested control retained in [0,1].
     float achieved_thrust{kInvalidFloat}; ///< Normalized [0,1].
     bool valid{false}; ///< False until the payload has been validated.
+};
+
+/** @brief Reason why the actuator output gate rejected or failed an output update. */
+enum class ActuatorOutputFault : std::uint8_t {
+    None,
+    InvalidCommand,
+    StaleCommand,
+    HardwareFailure
+};
+
+/** @brief Observable actuator-output fault sent to Commander. */
+struct ActuatorOutputStatus final {
+    std::uint64_t timestamp{0U};
+    std::uint64_t timestamp_sample{0U};
+    ActuatorOutputFault fault{ActuatorOutputFault::None};
+    std::uint32_t error_count{0U};
+    std::uint8_t channel{0xFFU}; ///< 0..3 identifies a channel; 0xFF means all/unknown.
+    bool valid{false};
 };
 
 /** @brief Actuator safety state; all outputs default to disarmed and unlocked. */
