@@ -33,6 +33,7 @@ using shahbaz::msg::VehicleLocalPosition;
 using shahbaz::msg::VehicleRatesSetpoint;
 using shahbaz::msg::VehicleStatus;
 using shahbaz::msg::VehicleThrustSetpoint;
+using shahbaz::msg::VehicleTorqueSetpoint;
 using shahbaz::modules::control_allocator::ControlAllocatorModule;
 using shahbaz::modules::ekf::EkfEstimator;
 using shahbaz::modules::flight_mode_manager::FlightModeManager;
