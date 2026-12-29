@@ -267,8 +267,27 @@ public:
         middleware::uorb::Topic<msg::VehicleLandDetected>& land_topic,
         middleware::uorb::Topic<msg::ActuatorArmed>& armed_topic,
         middleware::uorb::Topic<msg::VehicleControlMode>& control_mode_topic,
+        middleware::uorb::Topic<msg::VehicleTorqueSetpoint>& torque_topic) noexcept
+        : RateControlModule(
+              rate_control_queue, clock_now, clock_context,
+              imu_topic, setpoint_topic, allocation_topic, land_topic,
+              armed_topic, control_mode_topic, torque_topic,
+              RuntimeConfig{}, nullptr, nullptr)
+    {
+    }
+
+    RateControlModule(
+        middleware::work_queue::WorkQueue& rate_control_queue,
+        ClockNow clock_now,
+        void* clock_context,
+        middleware::uorb::Topic<msg::SensorCombined>& imu_topic,
+        middleware::uorb::Topic<msg::VehicleRatesSetpoint>& setpoint_topic,
+        middleware::uorb::Topic<msg::ControlAllocatorStatus>& allocation_topic,
+        middleware::uorb::Topic<msg::VehicleLandDetected>& land_topic,
+        middleware::uorb::Topic<msg::ActuatorArmed>& armed_topic,
+        middleware::uorb::Topic<msg::VehicleControlMode>& control_mode_topic,
         middleware::uorb::Topic<msg::VehicleTorqueSetpoint>& torque_topic,
-        const RuntimeConfig& config = {},
+        const RuntimeConfig& config,
         FaultReporter fault_reporter = nullptr,
         void* fault_context = nullptr) noexcept
         : WorkItem(rate_control_queue, clock_now, clock_context),
@@ -319,6 +338,7 @@ public:
         if (!ready()) {
             return middleware::work_queue::WorkQueueStatus::InvalidArgument;
         }
+        reset_pending_.store(true, std::memory_order_release);
         active_.store(true, std::memory_order_release);
         const auto status = ScheduleNow();
         if (status != middleware::work_queue::WorkQueueStatus::Ok) {
@@ -330,7 +350,7 @@ public:
     [[nodiscard]] middleware::work_queue::WorkQueueStatus stop() noexcept
     {
         active_.store(false, std::memory_order_release);
-        core_.reset();
+        reset_pending_.store(true, std::memory_order_release);
         set_control_failure(false, clock_now_ != nullptr ? clock_now_(clock_context_) : 0U);
         return ScheduleClear();
     }
@@ -379,6 +399,9 @@ public:
         }
 
         const std::uint64_t now_us = clock_now_(clock_context_);
+        if (reset_pending_.exchange(false, std::memory_order_acq_rel)) {
+            core_.reset();
+        }
         const bool armed_known = fresh_message(
             armed_sample_.valid, armed_sample_.timestamp,
             armed_sample_.timestamp_sample, now_us,
@@ -397,8 +420,7 @@ public:
             publish_invalid(now_us);
             const bool input_state_missing =
                 (armed_sample_.valid && armed_sample_.armed && !armed_known) ||
-                (armed_known && armed_sample_.armed &&
-                 control_mode_sample_.rates_enabled && !control_mode_known);
+                (armed_known && armed_sample_.armed && !control_mode_known);
             set_control_failure(input_state_missing, now_us);
             schedule_next();
             return;
@@ -488,6 +510,7 @@ private:
     ClockNow clock_now_{nullptr};
     void* clock_context_{nullptr};
     std::atomic<bool> active_{false};
+    std::atomic<bool> reset_pending_{false};
 
     middleware::uorb::Subscription<msg::SensorCombined> imu_subscription_;
     middleware::uorb::Subscription<msg::VehicleRatesSetpoint> setpoint_subscription_;
