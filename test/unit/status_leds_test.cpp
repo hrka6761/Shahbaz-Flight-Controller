@@ -26,11 +26,17 @@ void expect_levels(
 
 } // namespace
 
-TEST(StatusLeds, BootConfiguresBothOutputsAndStartsWithBothOff)
+TEST(StatusLeds, BootConfiguresBothOutputsAndForcesPreviouslyHighPinsOff)
 {
     shahbaz::test::FakeGpio gpio;
-    shahbaz::drivers::lights::StatusLeds leds{gpio};
+    ASSERT_EQ(gpio.configure(10U, shahbaz::platform::GpioDirection::Output),
+              shahbaz::platform::GpioStatus::Ok);
+    ASSERT_EQ(gpio.configure(11U, shahbaz::platform::GpioDirection::Output),
+              shahbaz::platform::GpioStatus::Ok);
+    ASSERT_EQ(gpio.write(10U, true), shahbaz::platform::GpioStatus::Ok);
+    ASSERT_EQ(gpio.write(11U, true), shahbaz::platform::GpioStatus::Ok);
 
+    shahbaz::drivers::lights::StatusLeds leds{gpio};
     ASSERT_EQ(leds.init(), shahbaz::platform::GpioStatus::Ok);
     expect_levels(gpio, false, false);
 }
