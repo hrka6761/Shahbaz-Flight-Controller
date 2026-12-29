@@ -135,12 +135,15 @@ TEST(EkfCore, GravityAidingConvergesRollAndPitchToLessThanOneDegreeRms)
     std::size_t error_count = 0U;
     for (const auto& truth : profiles) {
         EkfCore ekf;
+        constexpr Vector3f gyro_bias{0.003F, -0.002F, 0.001F}; // rad/s
         for (std::uint32_t sample = 0U; sample < 200U; ++sample) {
-            // Fixed, documented deterministic sensor noise below 0.01 g.
-            const float noise = (sample % 2U == 0U) ? 0.006F : -0.006F;
+            // 250 Hz, 0.8 s static profile; deterministic component noise <= 0.006 g.
+            const float noise =
+                ((sample % 2U == 0U) ? 0.006F : -0.006F) * EkfCore::kGravityMps2;
             Vector3f measured = gravity_specific_force(truth.roll, truth.pitch);
             measured.x += noise;
             measured.y -= noise * 0.5F;
+            ASSERT_TRUE(ekf.predict(gyro_bias, measured, 0.004F));
             ASSERT_TRUE(ekf.update_gravity(measured));
         }
 

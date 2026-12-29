@@ -93,8 +93,9 @@ the caller chooses the fusion horizon and owns sample-age validation.
 ## Truth-profile verification
 
 The Host tests use static truth attitudes at (roll, pitch) profiles
-(6°, -5°), (-7°, 6°) and (4°, 7°), apply gravity direction updates with
-deterministic component noise up to 0.006g, and assert roll/pitch errors below
+(6°, -5°), (-7°, 6°) and (4°, 7°), propagate a 250 Hz stationary IMU profile for 0.8 s with a fixed gyro bias
+(0.003, -0.002, 0.001) rad/s and deterministic accelerometer component noise
+up to 0.006g, then apply gravity direction updates and assert roll/pitch errors below
 1°. This is a quasi-static gravity-aiding profile, not a flight qualification.
 A separate sustained 0.30g lateral-acceleration test checks the rejection gate.
 Yaw drift is tested over one second with a 0.01 rad/s z gyro rate; the expected
