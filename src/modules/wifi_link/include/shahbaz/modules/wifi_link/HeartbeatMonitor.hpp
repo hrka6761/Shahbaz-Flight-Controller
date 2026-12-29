@@ -49,9 +49,14 @@ public:
             return false;
         }
 
-        if (seen_ && authenticated_peer_id == peer_id_ &&
-            received_at_us < last_heartbeat_us_) {
-            return false;
+        if (seen_ && authenticated_peer_id == peer_id_) {
+            // A DTLS peer is bound to the first accepted MAVLink GCS identity.
+            // Changing sysid/compid must not refresh the peer's heartbeat.
+            if (message.sysid != source_system_id_ ||
+                message.compid != source_component_id_ ||
+                received_at_us < last_heartbeat_us_) {
+                return false;
+            }
         }
 
         peer_id_ = authenticated_peer_id;

@@ -28,20 +28,24 @@ WireFrame serialize(const mavlink_message_t& message)
     return frame;
 }
 
-WireFrame make_heartbeat()
+WireFrame make_heartbeat(
+    const std::uint8_t system_id = 255U,
+    const std::uint8_t component_id = MAV_COMP_ID_MISSIONPLANNER)
 {
     mavlink_message_t message{};
     (void)mavlink_msg_heartbeat_pack(
-        255U, MAV_COMP_ID_MISSIONPLANNER, &message,
+        system_id, component_id, &message,
         MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID, 0U, 0U, MAV_STATE_ACTIVE);
     return serialize(message);
 }
 
-WireFrame make_claim()
+WireFrame make_claim(
+    const std::uint8_t system_id = 255U,
+    const std::uint8_t component_id = MAV_COMP_ID_MISSIONPLANNER)
 {
     mavlink_message_t message{};
     (void)mavlink_msg_command_long_pack(
-        255U, MAV_COMP_ID_MISSIONPLANNER, &message,
+        system_id, component_id, &message,
         1U, MAV_COMP_ID_AUTOPILOT1, MAV_CMD_USER_1, 0U,
         1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F);
     return serialize(message);
@@ -216,6 +220,32 @@ TEST(WifiLink, RequiresFreshHeartbeatAndExplicitClaimBeforeControl)
     EXPECT_EQ(capture.acknowledgements[1U].result, MAV_RESULT_ACCEPTED);
     EXPECT_EQ(link.owner_peer_id(), 10U);
     EXPECT_FALSE(link.awaiting_takeover());
+}
+
+TEST(WifiLink, BindsMavlinkSourceIdentityToAuthenticatedDtlsPeer)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+
+    // A different MAVLink system ID inside the same authenticated DTLS
+    // session cannot claim control or move the accepted source identity.
+    receive(link, 10U, make_claim(254U), 1000100U, callbacks);
+    EXPECT_EQ(capture.ack_count, 0U);
+    EXPECT_EQ(link.owner_peer_id(), 0U);
+
+    // A component-ID change is rejected by the same source-binding rule.
+    receive(link, 10U, make_claim(255U, 191U), 1000200U, callbacks);
+    EXPECT_EQ(capture.ack_count, 0U);
+    EXPECT_EQ(link.owner_peer_id(), 0U);
+
+    // The original authenticated GCS identity remains able to claim.
+    receive(link, 10U, make_claim(), 1000300U, callbacks);
+    ASSERT_EQ(capture.ack_count, 1U);
+    EXPECT_EQ(capture.acknowledgements[0U].result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(link.owner_peer_id(), 10U);
 }
 
 TEST(WifiLink, AllowsOnlyTheFirstClaimingPeerToControl)

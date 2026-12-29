@@ -12,7 +12,7 @@ transport_closed must be called when the DTLS session closes. tick must be calle
 
 - At most two authenticated peers are retained concurrently. Both may observe while connected, but only one may own control.
 - A peer becomes connected only after a fresh HEARTBEAT from a MAVLink GCS (MAV_TYPE_GCS plus MAV_AUTOPILOT_INVALID).
-- The first peer with a fresh heartbeat to issue COMMAND_LONG / MAV_CMD_USER_1 with param1 = 1 claims control. Parameters 2–7 must be zero or NaN. A later peer receives COMMAND_ACK / MAV_RESULT_NOT_IN_CONTROL.
+- Each DTLS peer is bound to the system/component IDs in its first valid GCS HEARTBEAT; later frames with a different MAVLink source identity are dropped. The first peer with a fresh heartbeat to issue COMMAND_LONG / MAV_CMD_USER_1 with param1 = 1 claims control. Parameters 2–7 must be zero or NaN. A competing peer receives COMMAND_ACK / MAV_RESULT_TEMPORARILY_REJECTED.
 - Only the owner may issue MANUAL_CONTROL or flight commands. Manual input is mapped using MAVLink axes (x pitch, y roll, r yaw) and Shahbaz's normalized [0,1] multicopter throttle.
 - COMMAND_LONG requests are mapped to VehicleCommand and acknowledged with the standard MAVLink COMMAND_ACK. Unsupported commands receive MAV_RESULT_UNSUPPORTED; parameter errors receive MAV_RESULT_DENIED; a missing heartbeat or occupied control lease receives MAV_RESULT_TEMPORARILY_REJECTED.
 - Owner transport close or heartbeat expiry releases the lease and sets awaiting_takeover. A new fresh heartbeat plus a new explicit claim is required before control resumes.

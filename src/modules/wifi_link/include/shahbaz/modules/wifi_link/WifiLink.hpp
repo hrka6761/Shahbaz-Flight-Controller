@@ -317,6 +317,16 @@ private:
         const std::uint64_t now_us,
         const WifiLinkCallbacks& callbacks) noexcept
     {
+        // Once the first valid GCS HEARTBEAT binds this DTLS peer to a MAVLink
+        // source identity, filter other source IDs before touching sequence
+        // state. This prevents a second component from hijacking the session
+        // or advancing its packet window.
+        if (peer.heartbeat.seen() &&
+            (message.sysid != peer.heartbeat.source_system_id() ||
+             message.compid != peer.heartbeat.source_component_id())) {
+            return;
+        }
+
         const SequenceObservation sequence = peer.sequence.observe(message.seq);
         if (sequence.status != SequenceStatus::Accepted) {
             return;

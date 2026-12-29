@@ -281,6 +281,27 @@ TEST(HeartbeatMonitor, RejectsMonotonicTimeRegressionForSamePeer) {
     EXPECT_EQ(monitor.last_heartbeat_us(), 200U);
 }
 
+TEST(HeartbeatMonitor, LocksMavlinkSystemAndComponentIdentityPerPeer)
+{
+    HeartbeatMonitor monitor{};
+    const auto original = make_gcs_heartbeat(
+        255U, MAV_COMP_ID_MISSIONPLANNER);
+    ASSERT_TRUE(monitor.observe(12U, original, 100U));
+
+    const auto foreign_system = make_gcs_heartbeat(
+        254U, MAV_COMP_ID_MISSIONPLANNER);
+    EXPECT_FALSE(monitor.observe(12U, foreign_system, 200U));
+
+    const auto foreign_component = make_gcs_heartbeat(
+        255U, 191U);
+    EXPECT_FALSE(monitor.observe(12U, foreign_component, 300U));
+
+    EXPECT_EQ(monitor.source_system_id(), 255U);
+    EXPECT_EQ(monitor.source_component_id(), MAV_COMP_ID_MISSIONPLANNER);
+    EXPECT_EQ(monitor.last_heartbeat_us(), 100U);
+    EXPECT_TRUE(monitor.fresh(12U, 3000100U));
+}
+
 TEST(ControlSessionManager, GrantsOneOwnerAndRejectsOtherAuthenticatedPeers) {
     ControlSessionManager sessions{};
     EXPECT_EQ(sessions.claim(0U, true, true), ControlClaimResult::InvalidPeer);
