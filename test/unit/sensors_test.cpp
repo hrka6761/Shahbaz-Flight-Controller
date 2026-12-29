@@ -342,7 +342,10 @@ TEST(SensorPipeline, PublishesCombinedImuAndAirDataThroughTypedUorbTopics)
         air_topic
     };
 
-    VehicleIMU imu{};
+    VehicleIMU imu{
+        AccelerometerCalibration{Rotation::R0},
+        GyroscopeCalibration{Rotation::R0}
+    };
     auto accel = make_accel(1000000U, 0.0F, 0.0F, 9.8F);
     auto gyro = make_gyro(1000000U, 0.0F, 0.0F, 0.0F);
     shahbaz::msg::SensorCombined combined{};

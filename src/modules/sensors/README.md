@@ -34,7 +34,7 @@ including `valid=false` when validation rejects the input.
 The built-in broad value limits cover a +/-16 g accelerometer, +/-2000 deg/s
 gyro, MS5611 pressure/temperature, VL53L0X configured min/max range and SHT30
 temperature/humidity. The ToF path also requires `range_status == 0` and
-non-zero signal quality. Projects with narrower configured sensor ranges should
+signal quality in [1,100]. Projects with narrower configured sensor ranges should
 supply stricter validation policy rather than widening these limits.
 
 ## IMU integration
@@ -49,11 +49,14 @@ the estimator's responsibility. A gap longer than the configured maximum
 re-baselines the integrator and emits an invalid combined sample rather than
 integrating across missing data.
 
-`process_and_publish()` publishes the resulting message (including an
-invalid default message on rejection) to the supplied typed uORB topic. The
-caller owns the WorkQueue cadence; no blocking delay or dynamic allocation is
-introduced here. The expected integration input cadence is 1 kHz, with the
-combined topic consumed by the estimator/control path at its configured rate.
+`process_and_publish()` integrates every high-rate sample but, by default,
+aggregates four 1 ms intervals and publishes one `SensorCombined` message every
+4 ms (approximately 250 Hz). `publish_interval_us` is configurable. The first
+sample establishes the start of the aggregation window; the published
+`timestamp_sample` marks that window's start. Invalid input is published
+immediately with `valid=false` and clears both integration windows. The caller
+owns the WorkQueue cadence; no blocking delay or dynamic allocation is
+introduced here.
 
 ## Barometric reference
 

@@ -226,7 +226,8 @@ public:
             sample.min_distance_m >= 0.0F &&
             sample.max_distance_m > sample.min_distance_m;
         sample.valid = sample.valid && sample.range_status == 0U &&
-            sample.signal_quality > 0U && range_config_valid &&
+            sample.signal_quality > 0U && sample.signal_quality <= 100U &&
+            range_config_valid &&
             distance_.check(values, minimum, maximum, 1U,
                             sample.timestamp_sample, now_us);
         if (!sample.valid) distance_.invalidate();
