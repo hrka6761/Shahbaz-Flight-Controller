@@ -467,6 +467,21 @@ public:
         return kalman_update_scalar(h, innovation, variance_m2);
     }
 
+    /** @brief Fuses a relative vertical-position measurement without changing barometer offset. */
+    [[nodiscard]] bool update_height_down(
+        const float z_down_m,
+        const float variance_m2) noexcept
+    {
+        if (!std::isfinite(z_down_m) || !std::isfinite(variance_m2) ||
+            variance_m2 <= 0.0F) {
+            return false;
+        }
+        ErrorVector h{};
+        h[4U] = 1.0F;
+        const float innovation = z_down_m - state_.z_down;
+        return kalman_update_scalar(h, innovation, variance_m2);
+    }
+
     [[nodiscard]] bool covariance_is_finite_positive() const noexcept
     {
         for (std::size_t row = 0U; row < kErrorStateSize; ++row) {

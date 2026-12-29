@@ -186,14 +186,19 @@ target_include_directories(shahbaz_ekf_core_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/core/include")
 
 shahbaz_add_unit_test(shahbaz_ekf_module_test
-    SOURCES ekf_module_test.cpp)
+    SOURCES ekf_module_test.cpp
+    LIBRARIES Threads::Threads)
 target_include_directories(shahbaz_ekf_module_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/systemlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/work_queue/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/core/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/aid_sources/include"
-    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/include")
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/ekf/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
 shahbaz_add_unit_test(shahbaz_land_detector_test
     SOURCES land_detector_test.cpp)
