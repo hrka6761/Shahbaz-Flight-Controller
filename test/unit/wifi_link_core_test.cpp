@@ -1,6 +1,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include <gtest/gtest.h>
 
@@ -25,6 +26,11 @@ using shahbaz::modules::wifi_link::DtlsPeerSession;
 using shahbaz::modules::wifi_link::WifiLink;
 using shahbaz::modules::wifi_link::kMaxWifiDatagramBytes;
 using shahbaz::modules::wifi_link::testing::PeerSessionFactory;
+
+static_assert(!std::is_copy_constructible<DtlsPeerSession>::value,
+              "DTLS peer session capabilities must be move-only");
+static_assert(std::is_move_constructible<DtlsPeerSession>::value,
+              "DTLS peer session capabilities must be movable");
 
 [[nodiscard]] DtlsPeerSession make_dtls_peer(const std::uint32_t peer_id) noexcept
 {

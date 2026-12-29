@@ -18,6 +18,10 @@ static_assert(std::is_nothrow_default_constructible<WifiLink>::value,
               "Wi-Fi link core must remain nothrow-constructible");
 static_assert(!std::is_copy_constructible<WifiLink>::value,
               "Wi-Fi link core owns per-peer parser state and must not be copied");
+static_assert(!std::is_copy_constructible<DtlsPeerSession>::value,
+              "DTLS peer capabilities must not be copied");
+static_assert(std::is_nothrow_move_constructible<DtlsPeerSession>::value,
+              "DTLS peer capabilities must be nothrow movable");
 static_assert(sizeof(WifiLink) <= 2048U,
               "Wi-Fi link core must remain within its fixed memory budget");
 

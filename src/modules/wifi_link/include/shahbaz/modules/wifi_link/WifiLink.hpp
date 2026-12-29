@@ -43,6 +43,23 @@ namespace shahbaz::modules::wifi_link {
  */
 class DtlsPeerSession final {
 public:
+    DtlsPeerSession(const DtlsPeerSession&) = delete;
+    DtlsPeerSession& operator=(const DtlsPeerSession&) = delete;
+
+    DtlsPeerSession(DtlsPeerSession&& other) noexcept : id_(other.id_)
+    {
+        other.id_ = 0U;
+    }
+
+    DtlsPeerSession& operator=(DtlsPeerSession&& other) noexcept
+    {
+        if (this != &other) {
+            id_ = other.id_;
+            other.id_ = 0U;
+        }
+        return *this;
+    }
+
     [[nodiscard]] constexpr std::uint32_t id() const noexcept { return id_; }
 
 private:
