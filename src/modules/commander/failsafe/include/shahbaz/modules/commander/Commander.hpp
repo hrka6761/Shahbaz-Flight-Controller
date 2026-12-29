@@ -69,7 +69,7 @@ public:
                 actuator_fault_latched_ = false;
                 actuator_fault_clear_pending_ = false;
                 armed_.force_failsafe = false;
-                status_.failsafe = false;
+                status_.failsafe = failsafe_.state() != FailsafeState::Normal;
             }
         }
     }
