@@ -52,9 +52,29 @@ public:
     }
     bool request_auto_land(bool explicit_request) noexcept { if (!explicit_request || !armed_.armed) return false; status_.nav_state=msg::NavState::Landing; return true; }
     bool request_auto_takeoff(bool explicit_request) noexcept { if (!explicit_request || !armed_.armed || status_.failsafe) return false; status_.nav_state=msg::NavState::Manual; return true; }
-    void disarm(std::uint64_t now) noexcept { armed_.armed=false; armed_.valid=true; armed_.timestamp=now; status_.arming_state=msg::ArmingState::Disarmed; status_.timestamp=now; }
+    void disarm(std::uint64_t now) noexcept { armed_.armed=false; armed_.valid=true; armed_.timestamp=now; status_.arming_state=msg::ArmingState::Disarmed; status_.timestamp=now; if (actuator_fault_clear_pending_) { actuator_fault_latched_=false; actuator_fault_clear_pending_=false; armed_.force_failsafe=false; status_.failsafe=failsafe_.state()!=FailsafeState::Normal; } }
+    /** @brief Latch actuator-path faults delivered by the ActuatorOutputStatus topic. */
+    void handle_actuator_output_status(const msg::ActuatorOutputStatus& event) noexcept {
+        if (!event.valid) return;
+        if (event.fault != msg::ActuatorOutputFault::None) {
+            actuator_fault_latched_ = true;
+            armed_.force_failsafe = true;
+            status_.failsafe = true;
+            status_.timestamp = event.timestamp;
+            status_.timestamp_sample = event.timestamp_sample;
+            status_.valid = true;
+        } else {
+            actuator_fault_clear_pending_ = true;
+            if (!armed_.armed) {
+                actuator_fault_latched_ = false;
+                actuator_fault_clear_pending_ = false;
+                armed_.force_failsafe = false;
+                status_.failsafe = failsafe_.state() != FailsafeState::Normal;
+            }
+        }
+    }
     void tick(const FailsafeInput& i) noexcept {
-        const auto f=failsafe_.update(i); status_.failsafe=f.state!=FailsafeState::Normal;
+        const auto f=failsafe_.update(i); status_.failsafe=f.state!=FailsafeState::Normal || actuator_fault_latched_;
         if(f.state==FailsafeState::CommsLostHold) status_.nav_state=msg::NavState::CommsLostHold;
         if(f.state==FailsafeState::LandAfterTimeout||f.state==FailsafeState::BaroFailureDescend||f.state==FailsafeState::TofFinalLand) status_.nav_state=msg::NavState::Landing;
         if(armed_.armed){if(i.landed){if(flying_){status_.flight_time_ms=static_cast<std::uint32_t>((i.now-flight_start_)/1000U);flying_=false;}if(status_.nav_state==msg::NavState::Landing)disarm(i.now);}else if(!flying_){flying_=true;flight_start_=i.now;status_.flight_time_ms=0;}else status_.flight_time_ms=static_cast<std::uint32_t>((i.now-flight_start_)/1000U);}
@@ -63,6 +83,6 @@ public:
     [[nodiscard]] const msg::VehicleStatus& status() const noexcept{return status_;}
     [[nodiscard]] const msg::ActuatorArmed& armed() const noexcept{return armed_;}
     [[nodiscard]] FailsafeState failsafe_state() const noexcept{return failsafe_.state();}
-private: msg::VehicleStatus status_{};msg::ActuatorArmed armed_{};FailsafeMachine failsafe_{};std::uint64_t flight_start_{0};bool flying_{false};
+private: msg::VehicleStatus status_{};msg::ActuatorArmed armed_{};FailsafeMachine failsafe_{};std::uint64_t flight_start_{0};bool flying_{false};bool actuator_fault_latched_{false};bool actuator_fault_clear_pending_{false};
 };
 } // namespace shahbaz::modules::commander

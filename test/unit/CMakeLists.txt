@@ -148,11 +148,14 @@ target_include_directories(shahbaz_sht30_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
 shahbaz_add_unit_test(shahbaz_pwm_out_test
-    SOURCES pwm_out_test.cpp)
+    SOURCES pwm_out_test.cpp
+    LIBRARIES Threads::Threads)
 target_include_directories(shahbaz_pwm_out_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
-    "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/pwm_out/include")
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/pwm_out/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
 shahbaz_add_unit_test(shahbaz_status_leds_test
     SOURCES status_leds_test.cpp)
