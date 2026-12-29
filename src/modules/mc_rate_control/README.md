@@ -18,8 +18,11 @@ out-of-order IMU timestamps, invalid `dt`, and time-alignment
 mismatch invalidate the torque output and reset controller history.
 
 `control_failure()` exposes the latched freshness/control fault.
-An optional `FaultReporter` callback is a non-blocking handoff to the
-Commander/health task and is called only on fault-state transitions. The
+`FaultReporter` is required for `ready()` to succeed. It is a non-blocking
+handoff to the Commander/health task and is called only on fault-state
+transitions, so a runtime instance cannot silently omit the control-failure
+path. The recipient should enqueue the event into the Commander context, not
+block the rate loop or mutate Commander state concurrently. The
 recipient should enqueue the event into the Commander context, not block the
 rate loop or mutate Commander state concurrently.
 
