@@ -92,12 +92,19 @@ TEST(MavlinkParser, RejectsCorruptChecksum) {
     const auto length = make_heartbeat(255U, MAV_COMP_ID_MISSIONPLANNER,
                                        wire.data(), wire.size());
     ASSERT_GT(length, 2U);
+    std::array<std::uint8_t, MAVLINK_MAX_PACKET_LEN> valid_wire = wire;
     wire[length - 1U] ^= 0x80U;
 
     shahbaz::modules::wifi_link::MavlinkParser parser;
     MessageCapture capture{};
     EXPECT_EQ(parser.feed(wire.data(), length, capture_message, &capture), 0U);
     EXPECT_EQ(capture.count, 0U);
+    EXPECT_EQ(parser.stats().parse_errors, 1U);
+
+    // The official parser must resynchronize after the rejected frame and
+    // must not count its successful counter reset as another parse error.
+    EXPECT_EQ(parser.feed(valid_wire.data(), length, capture_message, &capture), 1U);
+    EXPECT_EQ(capture.count, 1U);
     EXPECT_EQ(parser.stats().parse_errors, 1U);
 }
 
