@@ -76,6 +76,7 @@ public:
             return Status::BusError;
         }
         if ((identity & 0x7EU) != reg::kExpectedWhoAmI) {
+            record_driver_error();
             return Status::WrongIdentity;
         }
 
@@ -246,10 +247,23 @@ public:
 
     [[nodiscard]] std::uint32_t error_count() const noexcept
     {
-        return device_.error_count();
+        const std::uint32_t bus_errors = device_.error_count();
+        const std::uint32_t driver_errors = driver_errors_.load(std::memory_order_relaxed);
+        const std::uint32_t maximum = std::numeric_limits<std::uint32_t>::max();
+        return driver_errors > maximum - bus_errors ? maximum : bus_errors + driver_errors;
     }
 
 private:
+    void record_driver_error() noexcept
+    {
+        std::uint32_t current = driver_errors_.load(std::memory_order_relaxed);
+        while (current != std::numeric_limits<std::uint32_t>::max() &&
+               !driver_errors_.compare_exchange_weak(
+                   current, current + 1U,
+                   std::memory_order_relaxed, std::memory_order_relaxed)) {
+        }
+    }
+
     [[nodiscard]] static std::int16_t word(
         const std::uint8_t high, const std::uint8_t low) noexcept
     {
@@ -296,6 +310,7 @@ private:
     bool isr_registered_{false};
     std::atomic<bool> drdy_pending_{false};
     std::atomic<middleware::work_queue::WorkItem*> data_ready_work_item_{nullptr};
+    std::atomic<std::uint32_t> driver_errors_{0U};
 };
 
 } // namespace shahbaz::drivers::mpu6050
