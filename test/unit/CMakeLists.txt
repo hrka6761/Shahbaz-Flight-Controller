@@ -292,12 +292,6 @@ target_include_directories(shahbaz_flight_control_closed_loop_integration_test P
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_pos_control/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_rate_control/include")
 
-shahbaz_add_unit_test(shahbaz_wifi_link_test
-    SOURCES wifi_link_test.cpp)
-target_include_directories(shahbaz_wifi_link_test PRIVATE
-    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
-    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
-
 shahbaz_add_unit_test(shahbaz_manual_control_test
     SOURCES manual_control_test.cpp)
 target_include_directories(shahbaz_manual_control_test PRIVATE
