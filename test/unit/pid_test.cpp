@@ -48,7 +48,8 @@ TEST(PID, RejectsInvalidConfigurationWithoutChangingAcceptedConfiguration)
 TEST(PID, ConditionalIntegrationStopsWindupAndAllowsRecovery)
 {
     shahbaz::pid::PID::Config config{};
-    config.ki = 10.0F;
+    config.kp = 0.1F;
+    config.ki = 9.0F;
     config.integral_min = -100.0F;
     config.integral_max = 100.0F;
     config.output_min = -1.0F;
@@ -58,7 +59,7 @@ TEST(PID, ConditionalIntegrationStopsWindupAndAllowsRecovery)
     for (int i = 0; i < 100; ++i) {
         (void)pid.update(1.0F, 0.0F, 0.1F);
     }
-    EXPECT_FLOAT_EQ(pid.integral(), 1.0F);
+    EXPECT_NEAR(pid.integral(), 0.9F, 1.0e-6F);
     EXPECT_FLOAT_EQ(pid.output(), 1.0F);
 
     (void)pid.update(-1.0F, 0.0F, 0.1F);
@@ -92,14 +93,16 @@ TEST(PID, ResetClearsIntegralDerivativeHistoryAndReturnsNeutralOutput)
 {
     shahbaz::pid::PID::Config config{};
     config.ki = 1.0F;
+    config.kd = 1.0F;
     shahbaz::pid::PID pid{config};
     (void)pid.update(1.0F, 0.0F, 0.1F);
     EXPECT_GT(pid.integral(), 0.0F);
+    (void)pid.update(1.0F, 1.0F, 0.1F); // Establish derivative history.
 
     pid.reset();
     EXPECT_FLOAT_EQ(pid.integral(), 0.0F);
     EXPECT_FLOAT_EQ(pid.output(), 0.0F);
-    EXPECT_FLOAT_EQ(pid.update(0.0F, 5.0F, 0.1F), 0.0F);
+    EXPECT_FLOAT_EQ(pid.update(0.0F, 0.0F, 0.1F), 0.0F);
 }
 
 TEST(PID, FiniteExtremeSamplesRemainBounded)
