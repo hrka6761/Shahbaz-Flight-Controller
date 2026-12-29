@@ -36,7 +36,7 @@ Flight time is sent as `NAMED_VALUE_INT/FLIGHT_MS`. Signal quality is sent as `N
 
 WifiLinkCallbacks connect accepted ManualControlInput and VehicleCommand events to the firmware topic publisher and send generated MAVLink COMMAND_ACK messages back through the same authenticated peer transport. Shared sensor telemetry uses broadcast_telemetry(); per-station values such as WIFI_RSSI use send_telemetry_to_peer() so one station's RSSI is never broadcast to another station. The receive path caps authenticated UDP datagrams at four MAVLink-maximum frames and rejects outgoing messages that are not MAVLink 2 from the configured Flight Controller system/component. All public methods must be serialized on one transport executor; callbacks execute synchronously and must not block or re-enter the core.
 
-The actual ESP-IDF SoftAP/UDP/DTLS implementation, RSSI acquisition, task scheduling and Android interoperability belong to T8.4 and system integration; they are not claimed as implemented by this host-testable core.
+The ESP-IDF build now compiles this application core as a component, which verifies the headers and C++ implementation against the ESP32-S3 toolchain. This is a compile/link integration check only: no WifiLink instance is started and no Wi-Fi socket, SoftAP, DTLS server, RSSI acquisition, task scheduling or Android interoperability is implemented here. Those runtime pieces belong to T8.4 and system integration.
 
 ## Verification
 
