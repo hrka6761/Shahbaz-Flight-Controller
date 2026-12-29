@@ -51,7 +51,9 @@ enum class PacketType : std::uint8_t {
     Heartbeat = 1U,
     ManualControl = 2U,
     VehicleCommand = 3U,
-    Telemetry = 4U
+    Telemetry = 4U,
+    StartControl = 5U,
+    StopControl = 6U
 };
 
 enum class RssiClass : std::uint8_t { Good, Weak, Critical };
@@ -133,7 +135,7 @@ inline void put_u64(std::uint8_t* out, const std::uint64_t value) noexcept
 [[nodiscard]] inline bool valid_packet_type(const std::uint8_t raw) noexcept
 {
     return raw >= static_cast<std::uint8_t>(PacketType::Heartbeat) &&
-           raw <= static_cast<std::uint8_t>(PacketType::Telemetry);
+           raw <= static_cast<std::uint8_t>(PacketType::StopControl);
 }
 } // namespace detail
 
@@ -449,7 +451,7 @@ public:
     [[nodiscard]] static bool establish(
         const std::array<std::uint8_t, kSha256Size>& pairing_key,
         const AuthChallenge& challenge, const AuthResponse& response,
-        SessionManager& sessions, HmacAuthenticator& authenticator,
+        HmacAuthenticator& authenticator,
         std::array<std::uint8_t, kSha256Size>& server_proof) noexcept;
 
     [[nodiscard]] static bool verify_server(
@@ -505,34 +507,38 @@ private:
 /** @brief A single active authenticated control owner. */
 class SessionManager final {
 public:
-    void release(const std::uint32_t client) noexcept
+    /** First authenticated client to request control becomes the sole owner. */
+    [[nodiscard]] bool claim_control(
+        const std::uint32_t client, const std::uint32_t session) noexcept
     {
-        if (owner_ == client) {
+        if (client == 0U || session == 0U) return false;
+        if (owner_ == 0U) {
+            owner_ = client;
+            session_ = session;
+            return true;
+        }
+        return owner_ == client && session_ == session;
+    }
+
+    void release_control(
+        const std::uint32_t client, const std::uint32_t session) noexcept
+    {
+        if (owner_ == client && session_ == session) {
             owner_ = 0U;
             session_ = 0U;
         }
     }
 
-    [[nodiscard]] bool owns(
+    [[nodiscard]] bool is_control_owner(
         const std::uint32_t client, const std::uint32_t session) const noexcept
     {
         return owner_ != 0U && owner_ == client && session_ == session;
     }
+
     [[nodiscard]] std::uint32_t owner() const noexcept { return owner_; }
     [[nodiscard]] std::uint32_t session() const noexcept { return session_; }
 
 private:
-    friend class SessionHandshake;
-    [[nodiscard]] bool acquire_verified(
-        const std::uint32_t client, const std::uint32_t session) noexcept
-    {
-        if (client == 0U || session == 0U) return false;
-        if (owner_ != 0U) return false;
-        owner_ = client;
-        session_ = session;
-        return true;
-    }
-
     std::uint32_t owner_{0U};
     std::uint32_t session_{0U};
 };
@@ -601,22 +607,16 @@ private:
 inline bool SessionHandshake::establish(
     const std::array<std::uint8_t, kSha256Size>& pairing_key,
     const AuthChallenge& challenge, const AuthResponse& response,
-    SessionManager& sessions, HmacAuthenticator& authenticator,
+    HmacAuthenticator& authenticator,
     std::array<std::uint8_t, kSha256Size>& server_proof) noexcept
 {
     std::array<std::uint8_t, kSha256Size> session_key{};
     if (!verify_client(pairing_key, challenge, response,
                        session_key, server_proof)) return false;
-    if (!sessions.acquire_verified(response.client_id, challenge.session_id)) {
-        detail::secure_zero(session_key.data(), session_key.size());
-        detail::secure_zero(server_proof.data(), server_proof.size());
-        return false;
-    }
     authenticator.set_key(session_key);
     detail::secure_zero(session_key.data(), session_key.size());
     return true;
 }
-
 struct Packet final {
     PacketType type{PacketType::Heartbeat};
     std::uint32_t client_id{0U};
@@ -630,21 +630,22 @@ struct Packet final {
 class ProtocolCodec final {
 public:
     ProtocolCodec(
-        SessionManager& sessions, HmacAuthenticator& authenticator) noexcept
-        : sessions_(sessions), authenticator_(authenticator)
+        const std::uint32_t client_id, const std::uint32_t session_id,
+        HmacAuthenticator& authenticator) noexcept
+        : client_id_(client_id), session_id_(session_id),
+          authenticator_(authenticator)
     {
     }
 
     [[nodiscard]] bool encode(
-        const std::uint32_t client_id, const std::uint32_t session_id,
         const std::uint32_t sequence, const PacketType type,
         const std::uint8_t* payload, const std::size_t payload_length,
         std::uint8_t* output, const std::size_t output_capacity,
         std::size_t& output_length) const noexcept
     {
         output_length = 0U;
-        if (!sessions_.owns(client_id, session_id) || output == nullptr ||
-            payload_length > kMaxPayloadSize ||
+        if (client_id_ == 0U || session_id_ == 0U || !authenticator_.valid() ||
+            output == nullptr || payload_length > kMaxPayloadSize ||
             (payload_length > 0U && payload == nullptr) ||
             !valid_type(type)) return false;
         const std::size_t authenticated_length = kPacketHeaderSize + payload_length;
@@ -655,8 +656,8 @@ public:
         output[1] = 0x48U;
         output[2] = 1U;
         output[3] = static_cast<std::uint8_t>(type);
-        detail::put_u32(output + 4U, client_id);
-        detail::put_u32(output + 8U, session_id);
+        detail::put_u32(output + 4U, client_id_);
+        detail::put_u32(output + 8U, session_id_);
         detail::put_u32(output + 12U, sequence);
         detail::put_u16(output + 16U, static_cast<std::uint16_t>(payload_length));
         if (payload_length > 0U) {
@@ -687,8 +688,9 @@ public:
             input_length != authenticated_length + kPacketTagSize) {
             return Status::Invalid;
         }
-        if (!sessions_.owns(client, session)) return Status::NotOwner;
-        if (last_session_ == session && have_sequence_ &&
+        if (client != client_id_ || session != session_id_ ||
+            client_id_ == 0U || session_id_ == 0U) return Status::NotOwner;
+        if (last_sequence_seen_ &&
             !sequence_is_newer(sequence, last_sequence_)) return Status::Replay;
         if (!authenticator_.verify(
                 input, authenticated_length, input + authenticated_length,
@@ -702,26 +704,27 @@ public:
         if (payload_length > 0U) {
             std::memcpy(packet.payload.data(), input + kPacketHeaderSize, payload_length);
         }
-        last_session_ = session;
         last_sequence_ = sequence;
-        have_sequence_ = true;
+        last_sequence_seen_ = true;
         return Status::Ok;
     }
 
     void invalidate_session() noexcept
     {
-        const std::uint32_t current_owner = sessions_.owner();
-        if (current_owner != 0U) sessions_.release(current_owner);
         authenticator_.clear();
+        client_id_ = 0U;
+        session_id_ = 0U;
         reset_replay();
     }
 
     void reset_replay() noexcept
     {
-        last_session_ = 0U;
         last_sequence_ = 0U;
-        have_sequence_ = false;
+        last_sequence_seen_ = false;
     }
+
+    [[nodiscard]] std::uint32_t client_id() const noexcept { return client_id_; }
+    [[nodiscard]] std::uint32_t session_id() const noexcept { return session_id_; }
 
     [[nodiscard]] static bool sequence_is_newer(
         const std::uint32_t candidate, const std::uint32_t previous) noexcept
@@ -733,15 +736,14 @@ public:
 private:
     [[nodiscard]] static bool valid_type(const PacketType type) noexcept
     {
-        const auto raw = static_cast<std::uint8_t>(type);
-        return detail::valid_packet_type(raw);
+        return detail::valid_packet_type(static_cast<std::uint8_t>(type));
     }
 
-    SessionManager& sessions_;
+    std::uint32_t client_id_{0U};
+    std::uint32_t session_id_{0U};
     HmacAuthenticator& authenticator_;
-    std::uint32_t last_session_{0U};
     std::uint32_t last_sequence_{0U};
-    bool have_sequence_{false};
+    bool last_sequence_seen_{false};
 };
 
 class HeartbeatMonitor final {
@@ -1077,9 +1079,9 @@ public:
         platform::RandomSource& random,
         const std::array<std::uint8_t, 6U>& device_id,
         const std::array<std::uint8_t, kSha256Size>& pairing_key,
-        SessionManager& sessions, HmacAuthenticator& authenticator) noexcept
+        HmacAuthenticator& authenticator) noexcept
         : random_(random), device_id_(device_id), pairing_key_(pairing_key),
-          sessions_(sessions), authenticator_(authenticator)
+          authenticator_(authenticator)
     {
     }
 
@@ -1095,8 +1097,11 @@ public:
     [[nodiscard]] bool begin(
         std::uint8_t* output, const std::size_t capacity) noexcept
     {
-        if (sessions_.owner() != 0U || output == nullptr ||
-            capacity < HandshakeCodec::kChallengeSize) return false;
+        if (output == nullptr || capacity < HandshakeCodec::kChallengeSize) return false;
+        authenticator_.clear();
+        client_id_ = 0U;
+        session_id_ = 0U;
+        abort();
         challenge_valid_ = SessionHandshake::create_challenge(
             random_, device_id_, challenge_);
         return challenge_valid_ && HandshakeCodec::encode_challenge(
@@ -1114,16 +1119,18 @@ public:
                 response_frame, response_length, response)) return false;
         std::array<std::uint8_t, kSha256Size> proof{};
         if (!SessionHandshake::establish(
-                pairing_key_, challenge_, response, sessions_,
-                authenticator_, proof)) return false;
+                pairing_key_, challenge_, response, authenticator_, proof)) return false;
         const bool encoded = HandshakeCodec::encode_server_proof(
             challenge_.session_id, proof, output, capacity);
         detail::secure_zero(proof.data(), proof.size());
         if (!encoded) {
-            sessions_.release(response.client_id);
             authenticator_.clear();
+            client_id_ = 0U;
+            session_id_ = 0U;
             return false;
         }
+        client_id_ = response.client_id;
+        session_id_ = challenge_.session_id;
         challenge_valid_ = false;
         return true;
     }
@@ -1134,13 +1141,17 @@ public:
         detail::secure_zero(&challenge_, sizeof(challenge_));
     }
 
+    [[nodiscard]] std::uint32_t client_id() const noexcept { return client_id_; }
+    [[nodiscard]] std::uint32_t session_id() const noexcept { return session_id_; }
+
 private:
     platform::RandomSource& random_;
     std::array<std::uint8_t, 6U> device_id_{};
     std::array<std::uint8_t, kSha256Size> pairing_key_{};
-    SessionManager& sessions_;
     HmacAuthenticator& authenticator_;
     AuthChallenge challenge_{};
+    std::uint32_t client_id_{0U};
+    std::uint32_t session_id_{0U};
     bool challenge_valid_{false};
 };
 
@@ -1148,11 +1159,12 @@ class WifiLinkEndpoint final {
 public:
     WifiLinkEndpoint(
         platform::WifiTransport& transport,
+        SessionManager& sessions,
         ProtocolCodec& codec,
         HeartbeatMonitor& heartbeat,
         Publisher& publisher) noexcept
-        : transport_(transport), codec_(codec), heartbeat_(heartbeat),
-          publisher_(publisher)
+        : transport_(transport), sessions_(sessions), codec_(codec),
+          heartbeat_(heartbeat), publisher_(publisher)
     {
     }
 
@@ -1161,6 +1173,7 @@ public:
         const std::uint32_t timeout_us = 0U) noexcept
     {
         if (!transport_.connected()) {
+            release_if_owner();
             codec_.invalidate_session();
             heartbeat_.reset();
             publisher_.publish_link(heartbeat_.status(now_us, -127));
@@ -1174,6 +1187,7 @@ public:
             std::int8_t current_rssi = -127;
             (void)transport_.client_rssi(current_rssi);
             if (heartbeat_.seen() && !heartbeat_.fresh(now_us)) {
+                release_if_owner();
                 codec_.invalidate_session();
                 heartbeat_.reset();
             }
@@ -1181,6 +1195,7 @@ public:
             return Status::Timeout;
         }
         if (transport_status == platform::WifiStatus::Disconnected) {
+            release_if_owner();
             codec_.invalidate_session();
             heartbeat_.reset();
             publisher_.publish_link(heartbeat_.status(now_us, -127));
@@ -1199,14 +1214,38 @@ public:
         std::int8_t rssi = -127;
         (void)transport_.client_rssi(rssi);
         switch (packet.type) {
+        case PacketType::StartControl:
+            if (packet.payload_length != 0U) return Status::Invalid;
+            if (!sessions_.claim_control(packet.client_id, packet.session_id)) {
+                return Status::NotOwner;
+            }
+            heartbeat_.authenticated_heartbeat(now_us, packet.client_id);
+            publisher_.publish_link(heartbeat_.status(now_us, rssi));
+            return Status::Ok;
+        case PacketType::StopControl:
+            if (packet.payload_length != 0U) return Status::Invalid;
+            if (!sessions_.is_control_owner(packet.client_id, packet.session_id)) {
+                return Status::NotOwner;
+            }
+            sessions_.release_control(packet.client_id, packet.session_id);
+            heartbeat_.reset();
+            publisher_.publish_link(heartbeat_.status(now_us, rssi));
+            return Status::Ok;
         case PacketType::Heartbeat:
             if (packet.payload_length != 0U) return Status::Invalid;
+            if (!sessions_.is_control_owner(packet.client_id, packet.session_id)) {
+                return Status::NotOwner;
+            }
             heartbeat_.authenticated_heartbeat(now_us, packet.client_id);
             publisher_.publish_link(heartbeat_.status(now_us, rssi));
             return Status::Ok;
         case PacketType::ManualControl: {
+            if (!sessions_.is_control_owner(packet.client_id, packet.session_id)) {
+                return Status::NotOwner;
+            }
             if (!heartbeat_.fresh(now_us)) {
                 if (heartbeat_.seen()) {
+                    release_if_owner();
                     codec_.invalidate_session();
                     heartbeat_.reset();
                 }
@@ -1220,8 +1259,12 @@ public:
             return Status::Ok;
         }
         case PacketType::VehicleCommand: {
+            if (!sessions_.is_control_owner(packet.client_id, packet.session_id)) {
+                return Status::NotOwner;
+            }
             if (!heartbeat_.fresh(now_us)) {
                 if (heartbeat_.seen()) {
+                    release_if_owner();
                     codec_.invalidate_session();
                     heartbeat_.reset();
                 }
@@ -1241,11 +1284,14 @@ public:
     }
 
     [[nodiscard]] Status send_telemetry(
-        const std::uint32_t client_id, const std::uint32_t session_id,
         const std::uint32_t sequence, const TelemetrySnapshot& telemetry) noexcept
     {
+        if (!sessions_.is_control_owner(codec_.client_id(), codec_.session_id())) {
+            return Status::NotOwner;
+        }
         if (!heartbeat_.fresh(telemetry.timestamp_us)) {
             if (heartbeat_.seen()) {
+                release_if_owner();
                 codec_.invalidate_session();
                 heartbeat_.reset();
             }
@@ -1258,15 +1304,20 @@ public:
         std::array<std::uint8_t, kMaxPacketSize> wire{};
         std::size_t wire_length = 0U;
         if (!codec_.encode(
-                client_id, session_id, sequence, PacketType::Telemetry,
-                payload.data(), payload.size(), wire.data(), wire.size(),
-                wire_length)) return Status::NotOwner;
+                sequence, PacketType::Telemetry, payload.data(), payload.size(),
+                wire.data(), wire.size(), wire_length)) return Status::Unauthenticated;
         return transport_.send(wire.data(), wire_length) == platform::WifiStatus::Ok
             ? Status::Ok : Status::IoError;
     }
 
 private:
+    void release_if_owner() noexcept
+    {
+        sessions_.release_control(codec_.client_id(), codec_.session_id());
+    }
+
     platform::WifiTransport& transport_;
+    SessionManager& sessions_;
     ProtocolCodec& codec_;
     HeartbeatMonitor& heartbeat_;
     Publisher& publisher_;

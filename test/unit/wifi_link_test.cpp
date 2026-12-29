@@ -18,12 +18,11 @@ using shahbaz::platform::WifiTransport;
 
 class DeterministicRandom final : public shahbaz::platform::RandomSource {
 public:
+    explicit DeterministicRandom(const std::uint8_t seed = 1U) noexcept : next_(seed) {}
     bool fill(std::uint8_t* output, const std::size_t length) noexcept override
     {
         if (output == nullptr) return false;
-        for (std::size_t i = 0U; i < length; ++i) {
-            output[i] = next_++;
-        }
+        for (std::size_t i = 0U; i < length; ++i) output[i] = next_++;
         return true;
     }
 private:
@@ -90,17 +89,17 @@ public:
     void publish_manual(const ManualControlSetpoint& value) noexcept override
     {
         manual = value;
-        manual_count++;
+        ++manual_count;
     }
     void publish_command(const VehicleCommand& value) noexcept override
     {
         command = value;
-        command_count++;
+        ++command_count;
     }
     void publish_link(const shahbaz::msg::LinkStatus& value) noexcept override
     {
         link = value;
-        link_count++;
+        ++link_count;
     }
 
     ManualControlSetpoint manual{};
@@ -119,17 +118,20 @@ struct SessionFixture final {
     std::array<std::uint8_t, kSha256Size> server_proof{};
     bool valid{false};
 
-    SessionFixture()
+    explicit SessionFixture(
+        const std::uint32_t client_id = 42U,
+        const std::uint8_t random_seed = 1U,
+        const std::uint8_t client_nonce_seed = 0xA0U)
     {
         constexpr std::array<std::uint8_t, 6U> device{{1U,2U,3U,4U,5U,6U}};
         constexpr std::uint8_t passphrase[] = "flight-controller-wifi";
         if (!PairingKey::derive_from_wifi_passphrase(
                 passphrase, sizeof(passphrase) - 1U, device, pairing_key)) return;
-        DeterministicRandom random;
+        DeterministicRandom random(random_seed);
         if (!SessionHandshake::create_challenge(random, device, challenge)) return;
-        response.client_id = 42U;
+        response.client_id = client_id;
         for (std::size_t i = 0U; i < response.client_nonce.size(); ++i) {
-            response.client_nonce[i] = static_cast<std::uint8_t>(0xA0U + i);
+            response.client_nonce[i] = static_cast<std::uint8_t>(client_nonce_seed + i);
         }
         if (!SessionHandshake::build_client_proof(
                 pairing_key, challenge, response.client_id,
@@ -140,6 +142,7 @@ struct SessionFixture final {
             session_key, challenge, response, server_proof);
     }
 };
+
 TEST(WifiLinkCrypto, MatchesHmacPbkdf2AndHkdfSha256KnownVectors)
 {
     std::array<std::uint8_t, 20U> hmac_key{};
@@ -221,10 +224,8 @@ TEST(WifiLinkHandshake, EncodesChallengeAndCompletesOnlyWithValidClientProof)
         passphrase, sizeof(passphrase) - 1U, device, pairing_key));
 
     DeterministicRandom random;
-    SessionManager sessions;
     HmacAuthenticator authenticator;
-    WifiLinkHandshakeServer server(
-        random, device, pairing_key, sessions, authenticator);
+    WifiLinkHandshakeServer server(random, device, pairing_key, authenticator);
     std::array<std::uint8_t, HandshakeCodec::kChallengeSize> challenge_frame{};
     ASSERT_TRUE(server.begin(challenge_frame.data(), challenge_frame.size()));
 
@@ -250,8 +251,9 @@ TEST(WifiLinkHandshake, EncodesChallengeAndCompletesOnlyWithValidClientProof)
     std::array<std::uint8_t, kSha256Size> server_proof{};
     ASSERT_TRUE(HandshakeCodec::decode_server_proof(
         proof_frame.data(), proof_frame.size(), session_id, server_proof));
+    EXPECT_EQ(server.client_id(), response.client_id);
+    EXPECT_EQ(server.session_id(), session_id);
     EXPECT_EQ(session_id, challenge.session_id);
-    EXPECT_TRUE(sessions.owns(response.client_id, session_id));
     EXPECT_TRUE(authenticator.valid());
 
     std::array<std::uint8_t, kSha256Size> client_session_key{};
@@ -263,12 +265,10 @@ TEST(WifiLinkHandshake, EncodesChallengeAndCompletesOnlyWithValidClientProof)
         client_session_key, challenge, response, server_proof));
     EXPECT_EQ(server_proof, expected_server_proof);
 
-    SessionManager rejected_sessions;
     HmacAuthenticator rejected_authenticator;
     DeterministicRandom rejected_random;
     WifiLinkHandshakeServer rejected_server(
-        rejected_random, device, pairing_key,
-        rejected_sessions, rejected_authenticator);
+        rejected_random, device, pairing_key, rejected_authenticator);
     ASSERT_TRUE(rejected_server.begin(
         challenge_frame.data(), challenge_frame.size()));
     ASSERT_TRUE(HandshakeCodec::decode_challenge(
@@ -279,52 +279,56 @@ TEST(WifiLinkHandshake, EncodesChallengeAndCompletesOnlyWithValidClientProof)
     EXPECT_FALSE(rejected_server.complete(
         response_frame.data(), response_frame.size(),
         proof_frame.data(), proof_frame.size()));
-    EXPECT_EQ(rejected_sessions.owner(), 0U);
     EXPECT_FALSE(rejected_authenticator.valid());
 }
 
-TEST(WifiLinkSession, EnforcesSingleOwnerAndWrapSafeReplayProtection)
+TEST(WifiLinkSession, UsesWrapSafeReplayProtectionAndSingleControlOwner)
 {
-    SessionFixture fixture;
-    ASSERT_TRUE(fixture.valid);
-    SessionManager sessions;
-    HmacAuthenticator authenticator;
-    std::array<std::uint8_t, kSha256Size> server_proof{};
-    ASSERT_TRUE(SessionHandshake::establish(
-        fixture.pairing_key, fixture.challenge, fixture.response,
-        sessions, authenticator, server_proof));
-    EXPECT_EQ(server_proof, fixture.server_proof);
-    EXPECT_FALSE(SessionHandshake::establish(
-        fixture.pairing_key, fixture.challenge, fixture.response,
-        sessions, authenticator, server_proof));
+    SessionFixture first;
+    SessionFixture second(43U, 55U, 0xB0U);
+    ASSERT_TRUE(first.valid);
+    ASSERT_TRUE(second.valid);
 
-    ProtocolCodec sender(sessions, authenticator);
-    ProtocolCodec receiver(sessions, authenticator);
+    HmacAuthenticator first_auth;
+    HmacAuthenticator second_auth;
+    std::array<std::uint8_t, kSha256Size> first_server_proof{};
+    std::array<std::uint8_t, kSha256Size> second_server_proof{};
+    ASSERT_TRUE(SessionHandshake::establish(
+        first.pairing_key, first.challenge, first.response,
+        first_auth, first_server_proof));
+    ASSERT_TRUE(SessionHandshake::establish(
+        second.pairing_key, second.challenge, second.response,
+        second_auth, second_server_proof));
+
+    SessionManager sessions;
+    EXPECT_TRUE(sessions.claim_control(42U, first.challenge.session_id));
+    EXPECT_FALSE(sessions.claim_control(43U, second.challenge.session_id));
+    EXPECT_TRUE(sessions.is_control_owner(42U, first.challenge.session_id));
+    sessions.release_control(42U, first.challenge.session_id);
+    EXPECT_TRUE(sessions.claim_control(43U, second.challenge.session_id));
+
+    ProtocolCodec sender(42U, first.challenge.session_id, first_auth);
+    ProtocolCodec receiver(42U, first.challenge.session_id, first_auth);
     std::array<std::uint8_t, kMaxPacketSize> wire{};
     std::size_t wire_length = 0U;
     ASSERT_TRUE(sender.encode(
-        42U, fixture.challenge.session_id, 0xFFFFFFFEU,
-        PacketType::Heartbeat, nullptr, 0U,
+        0xFFFFFFFEU, PacketType::Heartbeat, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
     Packet packet{};
     EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::Ok);
-    EXPECT_EQ(packet.type, PacketType::Heartbeat);
-
     ASSERT_TRUE(sender.encode(
-        42U, fixture.challenge.session_id, 1U,
-        PacketType::Heartbeat, nullptr, 0U,
+        1U, PacketType::Heartbeat, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
     EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::Ok);
     EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::Replay);
 
     ASSERT_TRUE(sender.encode(
-        42U, fixture.challenge.session_id, 2U,
-        PacketType::Heartbeat, nullptr, 0U,
+        2U, PacketType::Heartbeat, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
-    wire[4U] ^= 1U; // Tamper with the authenticated client ID.
+    wire[4U] ^= 1U;
     EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::NotOwner);
     wire[4U] ^= 1U;
-    wire[wire_length - 1U] ^= 1U; // Tamper with the HMAC tag.
+    wire[wire_length - 1U] ^= 1U;
     EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::Unauthenticated);
 }
 
@@ -362,7 +366,7 @@ TEST(WifiLinkPayloads, ValidateManualControlAndVehicleCommands)
     EXPECT_FLOAT_EQ(decoded_command.param[0], 1.25F);
 }
 
-TEST(WifiLinkTelemetry, CarriesExplicitValidityFlagsAndRejectsNonFiniteValidData)
+TEST(WifiLinkTelemetry, CarriesExplicitValidityFlagsAndRejectsOutOfRangeValues)
 {
     TelemetrySnapshot telemetry{};
     telemetry.timestamp_us = 987654U;
@@ -397,80 +401,112 @@ TEST(WifiLinkTelemetry, CarriesExplicitValidityFlagsAndRejectsNonFiniteValidData
     EXPECT_TRUE(TelemetryCodec::encode(telemetry, wire.data(), wire.size()));
     EXPECT_EQ(TelemetryCodec::validity_flags(wire.data(), wire.size()), 0x00F7U);
     telemetry.distance_valid = true;
-    telemetry.distance_m = 100.0F; // Exceeds the uint16 millimetre field.
+    telemetry.distance_m = 100.0F;
     EXPECT_FALSE(TelemetryCodec::encode(telemetry, wire.data(), wire.size()));
 }
 
-TEST(WifiLinkEndpoint, MockTransportPublishesOnlyAuthenticatedHeartbeatAndCommands)
+TEST(WifiLinkEndpoint, SecondAuthenticatedClientCannotControlUntilOwnerReleases)
 {
-    SessionFixture fixture;
-    SessionManager sessions;
-    HmacAuthenticator authenticator;
-    std::array<std::uint8_t, kSha256Size> server_proof{};
+    SessionFixture first;
+    SessionFixture second(43U, 55U, 0xB0U);
+    ASSERT_TRUE(first.valid);
+    ASSERT_TRUE(second.valid);
+
+    HmacAuthenticator first_auth;
+    HmacAuthenticator second_auth;
+    std::array<std::uint8_t, kSha256Size> proof{};
     ASSERT_TRUE(SessionHandshake::establish(
-        fixture.pairing_key, fixture.challenge, fixture.response,
-        sessions, authenticator, server_proof));
-    ProtocolCodec sender(sessions, authenticator);
-    ProtocolCodec receiver(sessions, authenticator);
-    HeartbeatMonitor heartbeat(100000U);
-    MockWifiTransport transport;
-    MockPublisher publisher;
-    WifiLinkEndpoint endpoint(transport, receiver, heartbeat, publisher);
+        first.pairing_key, first.challenge, first.response, first_auth, proof));
+    ASSERT_TRUE(SessionHandshake::establish(
+        second.pairing_key, second.challenge, second.response, second_auth, proof));
+
+    SessionManager sessions;
+    ProtocolCodec first_sender(42U, first.challenge.session_id, first_auth);
+    ProtocolCodec first_receiver(42U, first.challenge.session_id, first_auth);
+    ProtocolCodec second_sender(43U, second.challenge.session_id, second_auth);
+    ProtocolCodec second_receiver(43U, second.challenge.session_id, second_auth);
+
+    MockWifiTransport first_transport;
+    MockWifiTransport second_transport;
+    MockPublisher first_publisher;
+    MockPublisher second_publisher;
+    HeartbeatMonitor first_heartbeat(100000U);
+    HeartbeatMonitor second_heartbeat(100000U);
+    WifiLinkEndpoint first_endpoint(
+        first_transport, sessions, first_receiver, first_heartbeat, first_publisher);
+    WifiLinkEndpoint second_endpoint(
+        second_transport, sessions, second_receiver, second_heartbeat, second_publisher);
 
     std::array<std::uint8_t, kMaxPacketSize> wire{};
     std::size_t wire_length = 0U;
-    ASSERT_TRUE(sender.encode(
-        42U, fixture.challenge.session_id, 1U,
-        PacketType::Heartbeat, nullptr, 0U,
+
+    ASSERT_TRUE(first_sender.encode(
+        1U, PacketType::StartControl, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
-    transport.queue(wire.data(), wire_length);
-    EXPECT_EQ(endpoint.poll(1000U), Status::Ok);
-    ASSERT_EQ(publisher.link_count, 1U);
-    EXPECT_TRUE(publisher.link.connected);
-    EXPECT_EQ(publisher.link.active_client_id, 42U);
-    EXPECT_EQ(publisher.link.signal_quality, shahbaz::msg::SignalQuality::Good);
+    first_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(first_endpoint.poll(1000U), Status::Ok);
+    EXPECT_EQ(sessions.owner(), 42U);
+    EXPECT_TRUE(first_publisher.link.connected);
+
+    ASSERT_TRUE(second_sender.encode(
+        1U, PacketType::StartControl, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    second_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(second_endpoint.poll(1100U), Status::NotOwner);
+    EXPECT_EQ(sessions.owner(), 42U);
 
     ManualControlPayload manual{0.1F, -0.2F, 0.3F, 0.6F};
-    std::array<std::uint8_t, ManualControlCodec::kPayloadSize> payload{};
-    ASSERT_TRUE(ManualControlCodec::encode(manual, payload.data()));
-    ASSERT_TRUE(sender.encode(
-        42U, fixture.challenge.session_id, 2U,
-        PacketType::ManualControl, payload.data(), payload.size(),
+    std::array<std::uint8_t, ManualControlCodec::kPayloadSize> manual_payload{};
+    ASSERT_TRUE(ManualControlCodec::encode(manual, manual_payload.data()));
+    ASSERT_TRUE(second_sender.encode(
+        2U, PacketType::ManualControl, manual_payload.data(), manual_payload.size(),
         wire.data(), wire.size(), wire_length));
-    transport.queue(wire.data(), wire_length);
-    EXPECT_EQ(endpoint.poll(2000U), Status::Ok);
-    ASSERT_EQ(publisher.manual_count, 1U);
-    EXPECT_NEAR(publisher.manual.throttle, 0.6F, 0.0001F);
+    second_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(second_endpoint.poll(1200U), Status::NotOwner);
+    EXPECT_EQ(second_publisher.manual_count, 0U);
 
-    VehicleCommand command{};
-    command.command = VehicleCommandId::Arm;
-    command.valid = true;
-    for (float& parameter : command.param) parameter = 0.0F;
-    std::array<std::uint8_t, VehicleCommandCodec::kPayloadSize> command_payload{};
-    ASSERT_TRUE(VehicleCommandCodec::encode(command, command_payload.data()));
-    ASSERT_TRUE(sender.encode(
-        42U, fixture.challenge.session_id, 3U,
-        PacketType::VehicleCommand, command_payload.data(), command_payload.size(),
+    ASSERT_TRUE(first_sender.encode(
+        2U, PacketType::ManualControl, manual_payload.data(), manual_payload.size(),
         wire.data(), wire.size(), wire_length));
-    transport.queue(wire.data(), wire_length);
-    EXPECT_EQ(endpoint.poll(3000U), Status::Ok);
-    ASSERT_EQ(publisher.command_count, 1U);
-    EXPECT_EQ(publisher.command.source_client_id, 42U);
+    first_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(first_endpoint.poll(1300U), Status::Ok);
+    ASSERT_EQ(first_publisher.manual_count, 1U);
+    EXPECT_NEAR(first_publisher.manual.throttle, 0.6F, 0.0001F);
+
+    ASSERT_TRUE(first_sender.encode(
+        3U, PacketType::StopControl, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    first_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(first_endpoint.poll(1400U), Status::Ok);
+    EXPECT_EQ(sessions.owner(), 0U);
+    EXPECT_FALSE(first_publisher.link.connected);
+
+    ASSERT_TRUE(second_sender.encode(
+        3U, PacketType::StartControl, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    second_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(second_endpoint.poll(1500U), Status::Ok);
+    EXPECT_EQ(sessions.owner(), 43U);
+
+    ASSERT_TRUE(second_sender.encode(
+        4U, PacketType::ManualControl, manual_payload.data(), manual_payload.size(),
+        wire.data(), wire.size(), wire_length));
+    second_transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(second_endpoint.poll(1600U), Status::Ok);
+    EXPECT_EQ(second_publisher.manual_count, 1U);
 
     TelemetrySnapshot telemetry{};
-    telemetry.timestamp_us = 4000U;
+    telemetry.timestamp_us = 1700U;
     telemetry.altitude_valid = true;
     telemetry.altitude_m = 1.0F;
-    EXPECT_EQ(endpoint.send_telemetry(
-        42U, fixture.challenge.session_id, 4U, telemetry), Status::Ok);
-    EXPECT_GT(transport.sent_length(), 0U);
+    EXPECT_EQ(second_endpoint.send_telemetry(5U, telemetry), Status::Ok);
+    EXPECT_GT(second_transport.sent_length(), 0U);
 
-    transport.disconnect();
-    EXPECT_EQ(endpoint.poll(5000U), Status::Disconnected);
-    EXPECT_FALSE(publisher.link.connected);
-    EXPECT_EQ(publisher.link.active_client_id, 0U);
+    EXPECT_EQ(second_endpoint.poll(200000U), Status::Timeout);
     EXPECT_EQ(sessions.owner(), 0U);
-    EXPECT_FALSE(authenticator.valid());
+    EXPECT_FALSE(second_auth.valid());
+    second_transport.disconnect();
+    EXPECT_EQ(second_endpoint.poll(200100U), Status::Disconnected);
 }
 
 TEST(WifiLinkHeartbeat, ExpiresAndClassifiesRssi)
