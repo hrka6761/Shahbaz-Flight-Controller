@@ -120,6 +120,11 @@ public:
 
     void invalidate() noexcept { has_sample_ = false; }
 
+    [[nodiscard]] std::uint64_t last_sample_time_us() const noexcept
+    {
+        return have_sample_time_ ? last_sample_time_us_ : 0U;
+    }
+
 private:
     DataValidatorConfig config_;
     std::array<float, 6U> last_values_{};
@@ -259,7 +264,62 @@ public:
     {
         const bool valid = validate(sample, now_us);
         (void)topic.publish(sample);
+        set_invalid_publication_state(sample, !valid);
         return valid;
+    }
+
+    /** @brief Publishes one invalid sample when its stream crosses a health timeout. */
+    [[nodiscard]] bool poll(
+        const std::uint64_t now_us,
+        middleware::uorb::Topic<msg::SensorAccel>& topic) noexcept
+    {
+        return publish_invalid_if_unhealthy(accel_, accel_invalid_published_, now_us, topic);
+    }
+
+    [[nodiscard]] bool poll(
+        const std::uint64_t now_us,
+        middleware::uorb::Topic<msg::SensorGyro>& topic) noexcept
+    {
+        return publish_invalid_if_unhealthy(gyro_, gyro_invalid_published_, now_us, topic);
+    }
+
+    [[nodiscard]] bool poll(
+        const std::uint64_t now_us,
+        middleware::uorb::Topic<msg::SensorBaro>& topic) noexcept
+    {
+        return publish_invalid_if_unhealthy(baro_, baro_invalid_published_, now_us, topic);
+    }
+
+    [[nodiscard]] bool poll(
+        const std::uint64_t now_us,
+        middleware::uorb::Topic<msg::DistanceSensor>& topic) noexcept
+    {
+        return publish_invalid_if_unhealthy(distance_, distance_invalid_published_, now_us, topic);
+    }
+
+    [[nodiscard]] bool poll(
+        const std::uint64_t now_us,
+        middleware::uorb::Topic<msg::SensorHygrometer>& topic) noexcept
+    {
+        return publish_invalid_if_unhealthy(
+            hygrometer_, hygrometer_invalid_published_, now_us, topic);
+    }
+
+    /** @brief Polls all five topics and emits one invalid message per unhealthy transition. */
+    [[nodiscard]] SensorHealthStatus poll_and_publish(
+        const std::uint64_t now_us,
+        middleware::uorb::Topic<msg::SensorAccel>& accel_topic,
+        middleware::uorb::Topic<msg::SensorGyro>& gyro_topic,
+        middleware::uorb::Topic<msg::SensorBaro>& baro_topic,
+        middleware::uorb::Topic<msg::DistanceSensor>& distance_topic,
+        middleware::uorb::Topic<msg::SensorHygrometer>& hygrometer_topic) noexcept
+    {
+        (void)poll(now_us, accel_topic);
+        (void)poll(now_us, gyro_topic);
+        (void)poll(now_us, baro_topic);
+        (void)poll(now_us, distance_topic);
+        (void)poll(now_us, hygrometer_topic);
+        return status(now_us);
     }
 
     [[nodiscard]] SensorHealthStatus status(const std::uint64_t now_us) const noexcept
@@ -283,11 +343,59 @@ public:
     }
 
 private:
+    void set_invalid_publication_state(const msg::SensorAccel&, const bool invalid) noexcept
+    {
+        accel_invalid_published_ = invalid;
+    }
+    void set_invalid_publication_state(const msg::SensorGyro&, const bool invalid) noexcept
+    {
+        gyro_invalid_published_ = invalid;
+    }
+    void set_invalid_publication_state(const msg::SensorBaro&, const bool invalid) noexcept
+    {
+        baro_invalid_published_ = invalid;
+    }
+    void set_invalid_publication_state(const msg::DistanceSensor&, const bool invalid) noexcept
+    {
+        distance_invalid_published_ = invalid;
+    }
+    void set_invalid_publication_state(const msg::SensorHygrometer&, const bool invalid) noexcept
+    {
+        hygrometer_invalid_published_ = invalid;
+    }
+
+    template <typename Message>
+    [[nodiscard]] static bool publish_invalid_if_unhealthy(
+        const DataValidator& validator,
+        bool& invalid_published,
+        const std::uint64_t now_us,
+        middleware::uorb::Topic<Message>& topic) noexcept
+    {
+        if (validator.is_healthy(now_us)) {
+            invalid_published = false;
+            return false;
+        }
+        if (invalid_published) {
+            return false;
+        }
+        Message invalid{};
+        invalid.timestamp = now_us;
+        invalid.timestamp_sample = validator.last_sample_time_us();
+        (void)topic.publish(invalid);
+        invalid_published = true;
+        return true;
+    }
+
     DataValidator accel_;
     DataValidator gyro_;
     DataValidator baro_;
     DataValidator distance_;
     DataValidator hygrometer_;
+    bool accel_invalid_published_{false};
+    bool gyro_invalid_published_{false};
+    bool baro_invalid_published_{false};
+    bool distance_invalid_published_{false};
+    bool hygrometer_invalid_published_{false};
 };
 
 /** @brief Configurable time bounds for high-rate IMU integration. */

@@ -28,8 +28,11 @@ hygrometer streams because their units and quantization differ. Both timeout and
 tolerance are configurable per stream. Each validator has fixed storage and no heap use.
 `SensorValidators::status(now)` can be called periodically even when a
 sensor stops publishing; the stream then becomes unhealthy from freshness alone.
-`validate_and_publish()` writes the updated sample to its own typed uORB topic,
-including `valid=false` when validation rejects the input.
+`validate_and_publish()` writes each received sample to its own typed uORB topic,
+including `valid=false` when validation rejects the input. The per-stream `poll()`
+(or the all-stream `poll_and_publish()`) method also publishes one invalid message
+when a stream crosses its freshness/stuck timeout, even when no new sensor sample
+arrives; it suppresses repeated invalid publications until the stream recovers.
 
 The built-in broad value limits cover a +/-16 g accelerometer, +/-2000 deg/s
 gyro, MS5611 pressure/temperature, VL53L0X configured min/max range and SHT30
