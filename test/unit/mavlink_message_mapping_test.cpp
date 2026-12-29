@@ -5,6 +5,9 @@
 #include "common/mavlink.h"
 #include "shahbaz/modules/wifi_link/MavlinkMessageMapper.hpp"
 #include "shahbaz/modules/wifi_link/MavlinkSequenceTracker.hpp"
+#include "shahbaz/modules/wifi_link/HeartbeatMonitor.hpp"
+#include "shahbaz/modules/wifi_link/ControlSessionManager.hpp"
+#include "shahbaz/modules/wifi_link/RssiClassifier.hpp"
 
 namespace {
 
@@ -13,6 +16,11 @@ using shahbaz::modules::wifi_link::MavlinkMessageMapper;
 using shahbaz::modules::wifi_link::MavlinkSequenceTracker;
 using shahbaz::modules::wifi_link::MavlinkTarget;
 using shahbaz::modules::wifi_link::SequenceStatus;
+using shahbaz::modules::wifi_link::HeartbeatMonitor;
+using shahbaz::modules::wifi_link::ControlSessionManager;
+using shahbaz::modules::wifi_link::ControlClaimResult;
+using shahbaz::modules::wifi_link::RssiClassifier;
+using shahbaz::modules::wifi_link::RssiThresholds;
 
 mavlink_message_t make_manual_control(
     const std::uint8_t target,
@@ -213,4 +221,116 @@ TEST(MavlinkMessageMapper, RejectsNegativeTakeoffAndInvalidClaimCommand) {
     EXPECT_EQ(MavlinkMessageMapper::command_long(
         message, MavlinkTarget{}, 42U, 1U, 100U, output),
         MappingStatus::InvalidParameter);
+}
+
+
+namespace {
+
+mavlink_message_t make_gcs_heartbeat(
+    const std::uint8_t system_id = 255U,
+    const std::uint8_t component_id = MAV_COMP_ID_MISSIONPLANNER,
+    const std::uint8_t type = MAV_TYPE_GCS,
+    const std::uint8_t autopilot = MAV_AUTOPILOT_INVALID) {
+    mavlink_message_t message{};
+    (void)mavlink_msg_heartbeat_pack(
+        system_id, component_id, &message,
+        type, autopilot, 0U, 0U, MAV_STATE_ACTIVE);
+    return message;
+}
+
+} // namespace
+
+TEST(HeartbeatMonitor, RequiresAuthenticatedGcsHeartbeatAndExpiresAfterThreeSeconds) {
+    HeartbeatMonitor monitor{};
+    const auto heartbeat = make_gcs_heartbeat();
+    constexpr std::uint64_t kNow = 1000000U;
+    EXPECT_TRUE(monitor.observe(12U, heartbeat, kNow));
+    EXPECT_TRUE(monitor.fresh(12U, kNow));
+    EXPECT_TRUE(monitor.fresh(12U, kNow + 3000000U));
+    EXPECT_FALSE(monitor.fresh(12U, kNow + 3000001U));
+    EXPECT_FALSE(monitor.fresh(13U, kNow + 100U));
+    EXPECT_EQ(monitor.source_system_id(), 255U);
+    EXPECT_EQ(monitor.source_component_id(), MAV_COMP_ID_MISSIONPLANNER);
+}
+
+TEST(HeartbeatMonitor, RejectsInvalidPeerNonGcsAndAutopilotHeartbeat) {
+    HeartbeatMonitor monitor{};
+    const auto heartbeat = make_gcs_heartbeat();
+    EXPECT_FALSE(monitor.observe(0U, heartbeat, 100U));
+    EXPECT_FALSE(monitor.seen());
+
+    const auto autopilot_heartbeat =
+        make_gcs_heartbeat(255U, MAV_COMP_ID_MISSIONPLANNER,
+                           MAV_TYPE_QUADROTOR, MAV_AUTOPILOT_PX4);
+    EXPECT_FALSE(monitor.observe(12U, autopilot_heartbeat, 100U));
+    EXPECT_FALSE(monitor.seen());
+
+    const auto wrong_autopilot =
+        make_gcs_heartbeat(255U, MAV_COMP_ID_MISSIONPLANNER,
+                           MAV_TYPE_GCS, MAV_AUTOPILOT_PX4);
+    EXPECT_FALSE(monitor.observe(12U, wrong_autopilot, 100U));
+    EXPECT_FALSE(monitor.seen());
+}
+
+TEST(HeartbeatMonitor, RejectsMonotonicTimeRegressionForSamePeer) {
+    HeartbeatMonitor monitor{};
+    const auto heartbeat = make_gcs_heartbeat();
+    ASSERT_TRUE(monitor.observe(12U, heartbeat, 200U));
+    EXPECT_FALSE(monitor.observe(12U, heartbeat, 199U));
+    EXPECT_EQ(monitor.last_heartbeat_us(), 200U);
+}
+
+TEST(ControlSessionManager, GrantsOneOwnerAndRejectsOtherAuthenticatedPeers) {
+    ControlSessionManager sessions{};
+    EXPECT_EQ(sessions.claim(0U, true, true), ControlClaimResult::InvalidPeer);
+    EXPECT_EQ(sessions.claim(10U, false, true), ControlClaimResult::Unauthenticated);
+    EXPECT_EQ(sessions.claim(10U, true, false), ControlClaimResult::HeartbeatMissing);
+    EXPECT_FALSE(sessions.occupied());
+
+    EXPECT_EQ(sessions.claim(10U, true, true), ControlClaimResult::Granted);
+    EXPECT_TRUE(sessions.is_owner(10U));
+    EXPECT_EQ(sessions.claim(10U, true, true), ControlClaimResult::AlreadyOwner);
+    EXPECT_EQ(sessions.claim(11U, true, true), ControlClaimResult::Busy);
+    EXPECT_EQ(sessions.owner_peer_id(), 10U);
+    EXPECT_FALSE(sessions.release(11U));
+    EXPECT_TRUE(sessions.is_owner(10U));
+    EXPECT_TRUE(sessions.release(10U));
+    EXPECT_FALSE(sessions.occupied());
+    EXPECT_EQ(sessions.claim(11U, true, true), ControlClaimResult::Granted);
+}
+
+TEST(ControlSessionManager, ResetClearsTheControlLease) {
+    ControlSessionManager sessions{};
+    ASSERT_EQ(sessions.claim(20U, true, true), ControlClaimResult::Granted);
+    sessions.reset();
+    EXPECT_FALSE(sessions.occupied());
+    EXPECT_FALSE(sessions.is_owner(20U));
+}
+
+TEST(RssiClassifier, UsesConfiguredThresholdsAndThreeQualityLevels) {
+    const RssiThresholds thresholds{-60, -75};
+    EXPECT_EQ(RssiClassifier::classify(-50, true, thresholds),
+              shahbaz::msg::SignalQuality::Good);
+    EXPECT_EQ(RssiClassifier::classify(-60, true, thresholds),
+              shahbaz::msg::SignalQuality::Good);
+    EXPECT_EQ(RssiClassifier::classify(-61, true, thresholds),
+              shahbaz::msg::SignalQuality::Weak);
+    EXPECT_EQ(RssiClassifier::classify(-75, true, thresholds),
+              shahbaz::msg::SignalQuality::Weak);
+    EXPECT_EQ(RssiClassifier::classify(-76, true, thresholds),
+              shahbaz::msg::SignalQuality::Critical);
+}
+
+TEST(RssiClassifier, InvalidMeasurementsOrUncalibratedThresholdsAreUnknown) {
+    const RssiThresholds thresholds{-60, -75};
+    EXPECT_EQ(RssiClassifier::classify(-70, false, thresholds),
+              shahbaz::msg::SignalQuality::Unknown);
+    EXPECT_EQ(RssiClassifier::classify(-128, true, thresholds),
+              shahbaz::msg::SignalQuality::Unknown);
+    EXPECT_EQ(RssiClassifier::classify(1, true, thresholds),
+              shahbaz::msg::SignalQuality::Unknown);
+    EXPECT_EQ(RssiClassifier::classify(-70, true, RssiThresholds{}),
+              shahbaz::msg::SignalQuality::Unknown);
+    EXPECT_EQ(RssiClassifier::classify(-70, true, RssiThresholds{-70, -60}),
+              shahbaz::msg::SignalQuality::Unknown);
 }
