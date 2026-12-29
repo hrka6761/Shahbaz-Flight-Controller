@@ -412,13 +412,13 @@ TEST(SensorPipeline, PublishesCombinedImuAndAirDataThroughTypedUorbTopics)
 
     // Four 1 ms integration intervals are combined into one 4 ms output.
     for (std::uint64_t sample_time = 1001000U;
-         sample_time <= 1005000U;
+         sample_time <= 1004000U;
          sample_time += 1000U) {
         accel = make_accel(sample_time, 0.0F, 0.0F, 9.8F);
         gyro = make_gyro(sample_time, 0.0F, 0.0F, 1.0F);
         ASSERT_TRUE(imu.process_and_publish(
             accel, gyro, sample_time + 100U, combined_topic, combined, &published));
-        EXPECT_EQ(published, sample_time == 1005000U);
+        EXPECT_EQ(published, sample_time == 1004000U);
     }
     ASSERT_TRUE(combined_sub.update(combined_copy));
     EXPECT_TRUE(combined_copy.valid);
