@@ -52,7 +52,7 @@ WireFrame make_manual_control()
     (void)mavlink_msg_manual_control_pack(
         255U, MAV_COMP_ID_MISSIONPLANNER, &message,
         1U, 250, -500, 750, 100, 0U, 0U,
-        0, 0, 0, 0, 0, 0, 0, 0);
+        0, 0, 0, 0, 0, 0, 0, 0, 0);
     return serialize(message);
 }
 

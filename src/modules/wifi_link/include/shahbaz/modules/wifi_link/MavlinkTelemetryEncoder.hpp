@@ -44,8 +44,8 @@ public:
 
         const bool armed = input.arming_state == msg::ArmingState::Armed;
         const std::uint8_t base_mode = armed
-            ? MAV_MODE_FLAG_SAFETY_ARMED
-            : 0U;
+            ? static_cast<std::uint8_t>(MAV_MODE_FLAG_SAFETY_ARMED)
+            : std::uint8_t{0U};
         const std::uint8_t state = input.failsafe
             ? MAV_STATE_CRITICAL
             : (armed ? MAV_STATE_ACTIVE : MAV_STATE_STANDBY);
