@@ -358,13 +358,18 @@ TEST(PositionControlModule, AlreadyAirborneStartupDoesNotHoldCollectiveAtZero) {
     ASSERT_EQ(m.start(), WorkQueueStatus::Ok);
     ASSERT_TRUE(queue.run_one(clock.now()));
 
-    (void)traj.publish(trajectory(clock.now(), 0.0F));
-    (void)arm.publish(armed(clock.now(), true));
-    (void)ld.publish(land(clock.now(), false));
-    (void)md.publish(mode(clock.now()));
-    (void)al.publish(allocation(clock.now()));
-    (void)pos.publish(position(clock.now()));
-    ASSERT_TRUE(queue.run_one(clock.now()));
+    auto publish_airborne_epoch = [&]() {
+        (void)traj.publish(trajectory(clock.now(), 0.0F));
+        (void)arm.publish(armed(clock.now(), true));
+        (void)ld.publish(land(clock.now(), false));
+        (void)md.publish(mode(clock.now()));
+        (void)al.publish(allocation(clock.now()));
+        (void)pos.publish(position(clock.now()));
+        ASSERT_TRUE(queue.run_one(clock.now()));
+    };
+    publish_airborne_epoch(); // Spoolup begins; attitude valid with zero thrust.
+    clock.advance_us(100U);
+    publish_airborne_epoch(); // Ready while land detection says the vehicle is airborne.
     ASSERT_TRUE(m.last_update_valid());
 
     VehicleThrustSetpoint thrust{};

@@ -214,7 +214,7 @@ public:
         const float reference_magnitude =
             std::max(static_cast<float>(ramped_total), 1.0e-3F);
         const math::Vector3f thrust_ned =
-            upward_direction * (-reference_magnitude);
+            upward_direction * reference_magnitude;
         if (!ControlMath::thrustToAttitude(
                 thrust_ned, yaw_rad, config_.max_tilt_rad,
                 now_us, position.timestamp_sample, yaw_rate_rad_s,
