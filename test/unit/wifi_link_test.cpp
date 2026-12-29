@@ -391,7 +391,7 @@ TEST(WifiLinkSession, UsesWrapSafeReplayProtectionAndSingleControlOwner)
 
     // A correctly checksummed/authenticated packet from another client is
     // rejected by the receiver's session binding before command dispatch.
-    ProtocolCodec foreign_sender{43U, fixture.challenge.session_id, authenticator};
+    ProtocolCodec foreign_sender{43U, first.challenge.session_id, first_auth};
     ASSERT_TRUE(foreign_sender.encode(
         2U, PacketType::Heartbeat, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
