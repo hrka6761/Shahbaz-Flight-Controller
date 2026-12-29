@@ -98,7 +98,7 @@ TEST(MavlinkParser, RejectsCorruptChecksum) {
     MessageCapture capture{};
     EXPECT_EQ(parser.feed(wire.data(), length, capture_message, &capture), 0U);
     EXPECT_EQ(capture.count, 0U);
-    EXPECT_EQ(parser.stats().bad_crc_frames, 1U);
+    EXPECT_EQ(parser.stats().parse_errors, 1U);
 }
 
 TEST(MavlinkParser, RejectsZeroSourceSystemId) {
