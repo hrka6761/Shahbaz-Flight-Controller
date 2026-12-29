@@ -84,7 +84,7 @@ public:
 
         if (write_all(config_.disarmed_us) != Status::Ok) {
             disable_all();
-            publish_fault(msg::ActuatorOutputFault::HardwareFailure, kAllChannels, now);
+            publish_fault(msg::ActuatorOutputFault::HardwareFailure, kAllChannels, 0U);
             return Status::HardwareError;
         }
 
