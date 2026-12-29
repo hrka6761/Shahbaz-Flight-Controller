@@ -216,7 +216,7 @@ public:
                 }
             }
 
-            if (best == kCapacity) {
+            if (selected == nullptr && best == kCapacity) {
                 return false;
             }
 
