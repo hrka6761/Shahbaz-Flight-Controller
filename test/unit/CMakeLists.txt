@@ -237,11 +237,16 @@ target_include_directories(shahbaz_mc_att_control_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
 shahbaz_add_unit_test(shahbaz_mc_pos_control_test
-    SOURCES mc_pos_control_test.cpp)
+    SOURCES mc_pos_control_test.cpp
+    LIBRARIES Threads::Threads)
 target_include_directories(shahbaz_mc_pos_control_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/mathlib/include"
-    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_pos_control/include")
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/work_queue/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_pos_control/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
 shahbaz_add_unit_test(shahbaz_flight_mode_manager_test
     SOURCES flight_mode_manager_test.cpp)
