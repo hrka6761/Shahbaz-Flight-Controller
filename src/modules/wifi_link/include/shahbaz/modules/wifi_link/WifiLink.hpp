@@ -29,10 +29,11 @@ namespace shahbaz::modules::wifi_link {
 
 constexpr std::size_t kSha256Size = 32U;
 constexpr std::size_t kPacketTagSize = 16U;
+constexpr std::size_t kPacketCrcSize = 2U;
 constexpr std::size_t kMaxPayloadSize = 256U;
 constexpr std::size_t kPacketHeaderSize = 18U;
 constexpr std::size_t kMaxPacketSize =
-    kPacketHeaderSize + kMaxPayloadSize + kPacketTagSize;
+    kPacketHeaderSize + kMaxPayloadSize + kPacketCrcSize + kPacketTagSize;
 constexpr unsigned int kPskIterations = 100000U;
 
 enum class Status : std::uint8_t {
@@ -44,6 +45,7 @@ enum class Status : std::uint8_t {
     Unauthenticated,
     NotOwner,
     Replay,
+    CrcMismatch,
     Invalid
 };
 
@@ -131,6 +133,24 @@ inline void put_u64(std::uint8_t* out, const std::uint64_t value) noexcept
         value = (value << 8U) | static_cast<std::uint64_t>(in[i]);
     }
     return value;
+}
+
+/** @brief CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, xorout 0). */
+[[nodiscard]] inline std::uint16_t crc16_ccitt_false(
+    const std::uint8_t* data, const std::size_t length) noexcept
+{
+    if (data == nullptr && length != 0U) return 0U;
+    std::uint16_t crc = 0xFFFFU;
+    for (std::size_t i = 0U; i < length; ++i) {
+        crc = static_cast<std::uint16_t>(
+            crc ^ (static_cast<std::uint16_t>(data[i]) << 8U));
+        for (std::uint8_t bit = 0U; bit < 8U; ++bit) {
+            crc = (crc & 0x8000U) != 0U
+                ? static_cast<std::uint16_t>((crc << 1U) ^ 0x1021U)
+                : static_cast<std::uint16_t>(crc << 1U);
+        }
+    }
+    return crc;
 }
 [[nodiscard]] inline bool valid_packet_type(const std::uint8_t raw) noexcept
 {
@@ -648,7 +668,8 @@ public:
             output == nullptr || payload_length > kMaxPayloadSize ||
             (payload_length > 0U && payload == nullptr) ||
             !valid_type(type)) return false;
-        const std::size_t authenticated_length = kPacketHeaderSize + payload_length;
+        const std::size_t data_length = kPacketHeaderSize + payload_length;
+        const std::size_t authenticated_length = data_length + kPacketCrcSize;
         const std::size_t total_length = authenticated_length + kPacketTagSize;
         if (output_capacity < total_length) return false;
 
@@ -663,6 +684,10 @@ public:
         if (payload_length > 0U) {
             std::memcpy(output + kPacketHeaderSize, payload, payload_length);
         }
+        const std::uint16_t crc = detail::crc16_ccitt_false(output, data_length);
+        detail::put_u16(output + data_length, crc);
+        // HMAC covers the header, payload and CRC. CRC is only a fast
+        // transmission-error check; the keyed tag remains the security control.
         if (!authenticator_.sign(
                 output, authenticated_length, output + authenticated_length,
                 kPacketTagSize)) return false;
@@ -675,7 +700,8 @@ public:
         Packet& packet) noexcept
     {
         packet = {};
-        if (input == nullptr || input_length < kPacketHeaderSize + kPacketTagSize ||
+        if (input == nullptr ||
+            input_length < kPacketHeaderSize + kPacketCrcSize + kPacketTagSize ||
             input[0] != 0x53U || input[1] != 0x48U || input[2] != 1U ||
             !detail::valid_packet_type(input[3])) return Status::Invalid;
 
@@ -683,11 +709,16 @@ public:
         const std::uint32_t session = detail::get_u32(input + 8U);
         const std::uint32_t sequence = detail::get_u32(input + 12U);
         const std::size_t payload_length = detail::get_u16(input + 16U);
-        const std::size_t authenticated_length = kPacketHeaderSize + payload_length;
+        const std::size_t data_length = kPacketHeaderSize + payload_length;
+        const std::size_t authenticated_length = data_length + kPacketCrcSize;
         if (payload_length > kMaxPayloadSize ||
             input_length != authenticated_length + kPacketTagSize) {
             return Status::Invalid;
         }
+        const std::uint16_t received_crc = detail::get_u16(input + data_length);
+        const std::uint16_t calculated_crc =
+            detail::crc16_ccitt_false(input, data_length);
+        if (received_crc != calculated_crc) return Status::CrcMismatch;
         if (client != client_id_ || session != session_id_ ||
             client_id_ == 0U || session_id_ == 0U) return Status::NotOwner;
         if (last_sequence_seen_ &&
@@ -748,7 +779,7 @@ private:
 
 class HeartbeatMonitor final {
 public:
-    explicit HeartbeatMonitor(const std::uint64_t timeout_us = 1000000U) noexcept
+    explicit HeartbeatMonitor(const std::uint64_t timeout_us = 3000000U) noexcept
         : timeout_(timeout_us)
     {
     }
@@ -802,7 +833,7 @@ public:
     }
 
 private:
-    std::uint64_t timeout_{1000000U};
+    std::uint64_t timeout_{3000000U};
     std::uint64_t last_{0U};
     std::uint32_t client_id_{0U};
     bool seen_{false};

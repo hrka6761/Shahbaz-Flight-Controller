@@ -54,9 +54,10 @@ Every data datagram is:
 | 12 | 4 | Sequence, big-endian |
 | 16 | 2 | Payload length, big-endian |
 | 18 | 0..256 | Payload |
-| end | 16 | First 16 bytes of HMAC-SHA-256 over header + payload |
+| after payload | 2 | CRC-16/CCITT-FALSE over header + payload |
+| end | 16 | First 16 bytes of HMAC-SHA-256 over header + payload + CRC |
 
-Maximum datagram size is 290 bytes. The sequence gate uses unsigned
+A two-byte CRC-16/CCITT-FALSE (poly `0x1021`, init `0xFFFF`, xorout `0`) follows the payload. The 16-byte HMAC-SHA-256 truncation covers header, payload and CRC. Maximum datagram size is 292 bytes. The sequence gate uses unsigned
 half-range comparison, so normal 32-bit wrap-around is supported. A duplicate,
 old, malformed, tampered, wrong-client or wrong-session packet is rejected
 before any command is published.

@@ -59,9 +59,11 @@ public:
     WifiStatus client_rssi(std::int8_t& rssi_dbm) const noexcept override
     {
         if (!connected_) return WifiStatus::Disconnected;
-        rssi_dbm = -55;
+        rssi_dbm = rssi_dbm_;
         return WifiStatus::Ok;
     }
+
+    void set_rssi(const std::int8_t value) noexcept { rssi_dbm_ = value; }
 
     void queue(const std::uint8_t* data, const std::size_t length) noexcept
     {
@@ -82,6 +84,7 @@ private:
     std::size_t sent_length_{0U};
     bool has_packet_{false};
     bool connected_{true};
+    std::int8_t rssi_dbm_{-55};
 };
 
 class MockPublisher final : public Publisher {
@@ -158,6 +161,10 @@ TEST(WifiLinkCrypto, MatchesHmacPbkdf2AndHkdfSha256KnownVectors)
         sizeof(hmac_message) - 1U, output.data()));
     EXPECT_EQ(output, expected_hmac);
 
+    constexpr std::uint8_t crc_vector[] = "123456789";
+    EXPECT_EQ(detail::crc16_ccitt_false(crc_vector, sizeof(crc_vector) - 1U),
+              0x29B1U);
+
     constexpr std::uint8_t password[] = "password";
     constexpr std::uint8_t salt[] = "salt";
     constexpr std::array<std::uint8_t, 32U> expected_pbkdf2{{
@@ -185,6 +192,54 @@ TEST(WifiLinkCrypto, MatchesHmacPbkdf2AndHkdfSha256KnownVectors)
         ikm.data(), ikm.size(), hkdf_salt.data(), hkdf_salt.size(),
         hkdf_info.data(), hkdf_info.size(), output.data()));
     EXPECT_EQ(output, expected_hkdf);
+}
+
+TEST(WifiLinkProtocol, MatchesAndroidCrossLanguageGoldenVectors)
+{
+    SessionFixture fixture;
+    ASSERT_TRUE(fixture.valid);
+    constexpr std::array<std::uint8_t, 32U> expected_pairing_key{{
+        0xCC,0x55,0x82,0xEC,0xF3,0xC2,0x6F,0x5D,0x57,0x80,0x2C,0x68,0xCA,0xF0,0xD6,0x4E,
+        0xA5,0x4D,0xB4,0x07,0x36,0xB0,0x2C,0xF3,0xB3,0x9C,0x8F,0x96,0xFD,0xDA,0xC8,0xE7
+    }};
+    constexpr std::array<std::uint8_t, 32U> expected_client_proof{{
+        0xBC,0xFC,0xF5,0xEC,0x5D,0x8D,0x0E,0x2F,0x54,0x6E,0x09,0x7A,0xDC,0x2E,0x05,0xAA,
+        0xC7,0x02,0x1B,0x41,0x97,0xE8,0xBE,0x11,0x6F,0x6F,0x8C,0x07,0x63,0x9B,0xB7,0x37
+    }};
+    constexpr std::array<std::uint8_t, 32U> expected_session_key{{
+        0x8F,0xAA,0x92,0x42,0x57,0x3C,0x0A,0xC5,0x49,0xAE,0x59,0x4D,0x5A,0x73,0x6F,0x62,
+        0xD2,0x4B,0xE3,0x14,0x1D,0xF3,0x8D,0xC7,0x57,0x35,0x69,0xF5,0xF0,0x88,0x0B,0x62
+    }};
+    constexpr std::array<std::uint8_t, 32U> expected_server_proof{{
+        0xFC,0x3D,0xB3,0x6C,0x70,0xB1,0xE4,0x2C,0xD2,0x7F,0xD8,0x46,0xAB,0xD8,0x38,0x21,
+        0x47,0x4B,0x7D,0x3E,0x89,0xB1,0xD1,0x05,0xA9,0x2B,0x27,0xD5,0xEF,0x9B,0x4B,0x8C
+    }};
+    EXPECT_EQ(fixture.pairing_key, expected_pairing_key);
+    EXPECT_EQ(fixture.response.client_proof, expected_client_proof);
+    EXPECT_EQ(fixture.session_key, expected_session_key);
+    EXPECT_EQ(fixture.server_proof, expected_server_proof);
+    EXPECT_EQ(fixture.challenge.session_id, 0x21222324U);
+
+    HmacAuthenticator authenticator;
+    std::array<std::uint8_t, kSha256Size> proof{};
+    ASSERT_TRUE(SessionHandshake::establish(
+        fixture.pairing_key, fixture.challenge, fixture.response,
+        authenticator, proof));
+    ProtocolCodec codec(42U, fixture.challenge.session_id, authenticator);
+    std::array<std::uint8_t, kMaxPacketSize> packet{};
+    std::size_t packet_length = 0U;
+    ASSERT_TRUE(codec.encode(
+        1U, PacketType::StartControl, nullptr, 0U,
+        packet.data(), packet.size(), packet_length));
+    constexpr std::array<std::uint8_t, 36U> expected_packet{{
+        0x53,0x48,0x01,0x05,0x00,0x00,0x00,0x2A,0x21,0x22,0x23,0x24,0x00,0x00,0x00,0x01,
+        0x00,0x00,0x9A,0x4E,0x5D,0x16,0xBF,0x9B,0x24,0x4C,0x77,0x0D,0x54,0x3E,0x7E,0x23,
+        0xF7,0x78,0x4A,0x78
+    }};
+    ASSERT_EQ(packet_length, expected_packet.size());
+    for (std::size_t i = 0U; i < expected_packet.size(); ++i) {
+        EXPECT_EQ(packet[i], expected_packet[i]) << "byte " << i;
+    }
 }
 
 TEST(WifiLinkHandshake, ReusesWifiPassphraseAndAuthenticatesBothTranscriptSides)
@@ -325,11 +380,22 @@ TEST(WifiLinkSession, UsesWrapSafeReplayProtectionAndSingleControlOwner)
     ASSERT_TRUE(sender.encode(
         2U, PacketType::Heartbeat, nullptr, 0U,
         wire.data(), wire.size(), wire_length));
-    wire[4U] ^= 1U;
-    EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::NotOwner);
-    wire[4U] ^= 1U;
+    // CRC is a fast transport-error check and is tested independently of HMAC.
+    wire[kPacketHeaderSize] ^= 1U;
+    EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::CrcMismatch);
+    wire[kPacketHeaderSize] ^= 1U;
+    // A valid CRC with a modified HMAC tag still fails authentication.
     wire[wire_length - 1U] ^= 1U;
     EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::Unauthenticated);
+    wire[wire_length - 1U] ^= 1U;
+
+    // A correctly checksummed/authenticated packet from another client is
+    // rejected by the receiver's session binding before command dispatch.
+    ProtocolCodec foreign_sender{43U, fixture.challenge.session_id, authenticator};
+    ASSERT_TRUE(foreign_sender.encode(
+        2U, PacketType::Heartbeat, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    EXPECT_EQ(receiver.decode(wire.data(), wire_length, packet), Status::NotOwner);
 }
 
 TEST(WifiLinkPayloads, ValidateManualControlAndVehicleCommands)
@@ -534,6 +600,53 @@ TEST(WifiLinkEndpoint, SecondAuthenticatedClientCannotControlUntilOwnerReleases)
     EXPECT_FALSE(second_auth.valid());
     second_transport.disconnect();
     EXPECT_EQ(second_endpoint.poll(200100U), Status::Disconnected);
+}
+
+
+TEST(WifiLinkEndpoint, CriticalRssiOnlyReportsWarningAndNeverSynthesizesLandCommand)
+{
+    SessionFixture fixture;
+    ASSERT_TRUE(fixture.valid);
+    HmacAuthenticator authenticator;
+    std::array<std::uint8_t, kSha256Size> proof{};
+    ASSERT_TRUE(SessionHandshake::establish(
+        fixture.pairing_key, fixture.challenge, fixture.response,
+        authenticator, proof));
+
+    SessionManager sessions;
+    ProtocolCodec sender(42U, fixture.challenge.session_id, authenticator);
+    ProtocolCodec receiver(42U, fixture.challenge.session_id, authenticator);
+    HeartbeatMonitor heartbeat;
+    MockWifiTransport transport;
+    transport.set_rssi(-90);
+    MockPublisher publisher;
+    WifiLinkEndpoint endpoint(transport, sessions, receiver, heartbeat, publisher);
+
+    std::array<std::uint8_t, kMaxPacketSize> wire{};
+    std::size_t wire_length = 0U;
+    ASSERT_TRUE(sender.encode(
+        1U, PacketType::Heartbeat, nullptr, 0U,
+        wire.data(), wire.size(), wire_length));
+    transport.queue(wire.data(), wire_length);
+    EXPECT_EQ(endpoint.poll(1000U), Status::Ok);
+    ASSERT_EQ(publisher.link_count, 1U);
+    EXPECT_TRUE(publisher.link.connected);
+    EXPECT_EQ(publisher.link.signal_quality, shahbaz::msg::SignalQuality::Critical);
+    EXPECT_EQ(publisher.command_count, 0U);
+    EXPECT_EQ(sessions.owner(), 0U);
+}
+
+TEST(WifiLinkHeartbeat, DefaultExpiryMatchesTheThreeSecondCommsLostBoundary)
+{
+    HeartbeatMonitor monitor;
+    monitor.authenticated_heartbeat(1000U, 42U);
+    EXPECT_TRUE(monitor.fresh(3001000U)); // Exactly 3,000,000 us old.
+    EXPECT_FALSE(monitor.fresh(3001001U)); // More than three seconds old.
+    const auto expired = monitor.status(3001001U, -80);
+    EXPECT_FALSE(expired.connected);
+    EXPECT_FALSE(expired.heartbeat_valid);
+    EXPECT_EQ(expired.active_client_id, 0U);
+    EXPECT_EQ(expired.signal_quality, shahbaz::msg::SignalQuality::Critical);
 }
 
 TEST(WifiLinkHeartbeat, ExpiresAndClassifiesRssi)
