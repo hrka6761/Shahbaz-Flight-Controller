@@ -46,3 +46,28 @@ acceptance limits, hover-thrust calibration, proof of real-world stability,
 or permission to install propellers. Mass, center of gravity, inertia,
 motor/propeller thrust curves, motor order/signs, actuator delay, and ESC
 response must later be measured and compared during safe bench/HIL work.
+
+## Production-core closed-loop integration
+
+`test/unit/flight_control_closed_loop_integration_test.cpp` runs the real
+Host-testable control chain in data-flow order:
+
+`EkfEstimator → FlightModeManager → PositionControl → AttitudeControl → RateControlCore → ControlAllocatorModule → ActuatorMotors → Plant`.
+
+The test runs 7,500 control epochs at 250 Hz (30 seconds), beginning with a
+manual climb request and transitioning to altitude hold. It feeds synthetic
+IMU and barometer samples back through the EKF, uses an explicit 8 ms actuator
+delay, deterministic bounded IMU/barometer noise, a vertical gust and brief
+roll/yaw torque disturbances. It checks the validity of every production-core
+output, normalized motor bounds, the allocator slew bound, final altitude
+error and attitude excursion.
+
+The allocator-only regression separately runs 15,000 epochs at 500 Hz and
+covers a 1 m altitude step, hold, bounded disturbances, stale-demand rejection
+and actuator-output bounds.
+
+These are Host regression fixtures using stated synthetic parameters. Their
+assertion limits are not PRD flight acceptance limits and do not establish
+real-airframe stability. Real mass, centre of gravity, inertia, thrust curves,
+motor/propeller mapping, ESC response and delays still require measurement and
+safe bench/HIL validation before any flight claim.
