@@ -353,3 +353,24 @@ TEST(WifiLink, BroadcastsTelemetryOnlyToPeersWithFreshHeartbeat)
 
     EXPECT_EQ(link.broadcast_telemetry(telemetry, 5000200U, callbacks), 0U);
 }
+
+
+TEST(WifiLink, ExpiresRssiMeasurementIndependentlyFromHeartbeat)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks, -55);
+    auto status = link.link_status(10U, 1000000U);
+    EXPECT_EQ(status.rssi_timestamp_sample, 1000000U);
+    EXPECT_EQ(status.rssi_dbm, -55);
+    EXPECT_NE(status.signal_quality, shahbaz::msg::SignalQuality::Unknown);
+
+    link.tick(1250001U, callbacks);
+    status = link.link_status(10U, 1250001U);
+    EXPECT_TRUE(status.heartbeat_valid);
+    EXPECT_EQ(status.rssi_timestamp_sample, 1000000U);
+    EXPECT_EQ(status.signal_quality, shahbaz::msg::SignalQuality::Unknown);
+    EXPECT_EQ(status.rssi_dbm, 0);
+}

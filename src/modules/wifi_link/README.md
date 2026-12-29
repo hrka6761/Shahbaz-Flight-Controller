@@ -28,7 +28,7 @@ transport_closed must be called when the DTLS session closes. tick must be calle
 - HYGROMETER_SENSOR uses the MAVLink centi-degree Celsius and centi-percent units.
 - WIFI_RSSI is reported with NAMED_VALUE_FLOAT as signed dBm only while the link has a valid measured RSSI. RSSI quality never commands a landing.
 
-Freshness is checked against the Flight Controller's monotonic clock before every sensor/status message is encoded. The default limits are configurable in `TelemetryFreshnessConfig`: 10 ms for the 1 kHz MPU6050 stream, 20 ms for the MS5611 OSR1024 conversion loop (~5 ms D2+D1), 100 ms for the VL53L0X driver's 33 ms period, 250 ms for the SHT30 driver's 100 ms period plus its 15 ms conversion, and 250 ms for link/vehicle status snapshots. Future-dated and stale samples are omitted. The app must still apply its own receive-side stream timeout.
+Freshness is checked against the Flight Controller's monotonic clock before every sensor/status message is encoded. The transport must timestamp an RSSI value only when a real measurement is supplied; heartbeat refresh must not refresh RSSI age. The default limits are configurable in `TelemetryFreshnessConfig`: 10 ms for the 1 kHz MPU6050 stream, 20 ms for the MS5611 OSR1024 conversion loop (~5 ms D2+D1), 100 ms for the VL53L0X driver's 33 ms period, 250 ms for the SHT30 driver's 100 ms period plus its 15 ms conversion, and 250 ms for measured RSSI/link snapshots. Future-dated and stale samples are omitted. The app must still apply its own receive-side stream timeout.
 
 Flight time is sent as `NAMED_VALUE_INT/FLIGHT_MS`. Signal quality is sent as `NAMED_VALUE_INT/WIFI_QUAL` (1=Good, 2=Weak, 3=Critical); `NAMED_VALUE_FLOAT/WIFI_RSSI` carries dBm. Unknown or stale link quality is omitted.
 

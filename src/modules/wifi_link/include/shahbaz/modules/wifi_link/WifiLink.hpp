@@ -31,11 +31,12 @@ struct WifiLinkConfig final {
     MavlinkTarget target{};
     HeartbeatConfig heartbeat{};
     RssiThresholds rssi{};
+    std::uint64_t rssi_max_age_us{250000U};
 
     [[nodiscard]] bool valid() const noexcept
     {
         return target.system_id != 0U && target.component_id != 0U &&
-               heartbeat.valid();
+               heartbeat.valid() && rssi_max_age_us > 0U;
     }
 };
 
@@ -131,6 +132,9 @@ public:
 
         peer->rssi_dbm = rssi_dbm;
         peer->rssi_valid = rssi_valid;
+        if (rssi_valid) {
+            peer->rssi_timestamp_sample_us = received_at_us;
+        }
 
         DispatchContext dispatch{this, peer, received_at_us, &callbacks};
         const std::size_t parsed = peer->parser.feed(
@@ -218,6 +222,7 @@ private:
         MavlinkSequenceTracker sequence{};
         HeartbeatMonitor heartbeat{};
         std::int8_t rssi_dbm{0};
+        std::uint64_t rssi_timestamp_sample_us{0U};
         bool rssi_valid{false};
         bool occupied{false};
     };
@@ -448,9 +453,14 @@ private:
         msg::LinkStatus status{};
         status.timestamp = now_us;
         status.timestamp_sample = peer.heartbeat.last_heartbeat_us();
-        status.rssi_dbm = peer.rssi_dbm;
+        const bool rssi_fresh = peer.rssi_valid &&
+            peer.rssi_timestamp_sample_us != 0U &&
+            now_us >= peer.rssi_timestamp_sample_us &&
+            (now_us - peer.rssi_timestamp_sample_us) <= config_.rssi_max_age_us;
+        status.rssi_timestamp_sample = peer.rssi_timestamp_sample_us;
+        status.rssi_dbm = rssi_fresh ? peer.rssi_dbm : 0;
         status.signal_quality = RssiClassifier::classify(
-            peer.rssi_dbm, peer.rssi_valid, config_.rssi);
+            peer.rssi_dbm, rssi_fresh, config_.rssi);
         status.heartbeat_valid = peer.heartbeat.fresh(peer.peer_id, now_us);
         status.connected = status.heartbeat_valid;
         status.active_client_id = sessions_.is_owner(peer.peer_id)

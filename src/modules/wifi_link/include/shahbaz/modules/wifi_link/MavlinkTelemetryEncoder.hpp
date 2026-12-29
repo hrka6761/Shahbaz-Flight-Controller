@@ -317,7 +317,7 @@ public:
         output = mavlink_message_t{};
         if (!identity.valid() || !input.valid || !input.connected ||
             !input.heartbeat_valid || !freshness.valid() ||
-            !is_fresh(input.timestamp, now_us,
+            !is_fresh(input.rssi_timestamp_sample, now_us,
                       freshness.link_status_max_age_us) ||
             input.signal_quality == msg::SignalQuality::Unknown) {
             return false;
@@ -349,7 +349,7 @@ public:
         output = mavlink_message_t{};
         if (!identity.valid() || !input.valid || !input.connected ||
             !input.heartbeat_valid || !freshness.valid() ||
-            !is_fresh(input.timestamp, now_us,
+            !is_fresh(input.rssi_timestamp_sample, now_us,
                       freshness.link_status_max_age_us) ||
             input.signal_quality == msg::SignalQuality::Unknown ||
             input.rssi_dbm < -127 || input.rssi_dbm > 0) {

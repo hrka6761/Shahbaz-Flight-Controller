@@ -351,6 +351,7 @@ struct LinkStatus final {
     bool heartbeat_valid{false}; ///< Most recent heartbeat passed validation.
     bool awaiting_takeover{false}; ///< Reconnection requires explicit user takeover.
     bool valid{false}; ///< False until the payload has been validated.
+    std::uint64_t rssi_timestamp_sample{0U}; ///< Monotonic time of the latest measured RSSI, microseconds.
 };
 
 /** @brief Physical status LED request; red blinking denotes invalid/lost link. */

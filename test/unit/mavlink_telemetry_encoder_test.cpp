@@ -190,6 +190,7 @@ TEST(MavlinkTelemetryEncoder, EncodesValidWifiRssiAsNamedValue)
     link.connected = true;
     link.heartbeat_valid = true;
     link.timestamp = 1235000U;
+    link.rssi_timestamp_sample = 1235000U;
     link.rssi_dbm = -53;
     link.signal_quality = shahbaz::msg::SignalQuality::Good;
 
@@ -267,6 +268,7 @@ TEST(MavlinkTelemetryEncoder, RejectsStaleLinkAndDoesNotPublishOldRssi)
     link.connected = true;
     link.heartbeat_valid = true;
     link.timestamp = 1000000U;
+    link.rssi_timestamp_sample = 1000000U;
     link.rssi_dbm = -60;
     link.signal_quality = shahbaz::msg::SignalQuality::Weak;
     mavlink_message_t message{};
@@ -299,6 +301,7 @@ TEST(MavlinkTelemetryEncoder, EncodesFlightTimeAndThreeLevelWifiQuality)
     link.connected = true;
     link.heartbeat_valid = true;
     link.timestamp = 2000000U;
+    link.rssi_timestamp_sample = 2000000U;
     link.signal_quality = shahbaz::msg::SignalQuality::Critical;
 
     ASSERT_TRUE(MavlinkTelemetryEncoder::wifi_quality(
