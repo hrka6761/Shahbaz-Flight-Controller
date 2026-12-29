@@ -147,12 +147,15 @@ TEST(Drivers, LedControllerUsesFakeClockForBlinkAndStatus)
 
     shahbaz::msg::LedControl control{};
     control.valid = true;
+    control.green_on = true;
     control.red_blink = true;
 
     ASSERT_EQ(led.update(control, clock.now()), shahbaz::platform::GpioStatus::Ok);
     bool level = false;
     ASSERT_EQ(gpio.read(11U, level), shahbaz::platform::GpioStatus::Ok);
     EXPECT_TRUE(level);
+    ASSERT_EQ(gpio.read(10U, level), shahbaz::platform::GpioStatus::Ok);
+    EXPECT_FALSE(level); // Red warning overrides a contradictory green request.
 
     clock.advance_us(499999U);
     ASSERT_EQ(led.update(control, clock.now()), shahbaz::platform::GpioStatus::Ok);
