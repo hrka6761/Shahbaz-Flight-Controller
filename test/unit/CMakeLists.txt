@@ -142,6 +142,8 @@ target_include_directories(shahbaz_sht30_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/lib/systemlib/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/work_queue/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/drivers/hygrometer/sht30/include"
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
