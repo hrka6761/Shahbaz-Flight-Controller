@@ -17,7 +17,7 @@ The cadence column defines the event or source sample that causes publication. I
 | `SensorBaro` | sensors / barometer driver | EKF, telemetry | Each barometer sample |
 | `DistanceSensor` | sensors / ToF driver | EKF, land detector, telemetry | Each range sample |
 | `SensorHygrometer` | sensors / SHT30 driver | telemetry | Each temperature/humidity sample |
-| `SensorCombined` | sensors | EKF, rate control | Combined IMU sample/integral update |
+| `SensorCombined` | sensors | EKF, rate control | Calibrated rates/specific force and integrated delta-angle/delta-velocity sample |
 | `VehicleAirData` | sensors | EKF, telemetry | Barometer update |
 | `VehicleAttitude` | EKF | attitude controller, telemetry | Estimator update |
 | `VehicleLocalPosition` | EKF | position controller, land detector, telemetry | Vertical estimator update |
@@ -47,3 +47,8 @@ The cadence column defines the event or source sample that causes publication. I
 ## Build and tests
 
 Host structural tests are in `test/unit/messages_test.cpp`. They check trivial copyability, standard layout, unique IDs, full type-to-ID mapping and fail-safe defaults. Run with CMake/CTest as described in `cmake/README.md` once the Host toolchain is installed.
+
+
+### SensorCombined integration fields
+
+`SensorCombined` retains the calibrated `gyro_rad`, `accel_m_s2` and interval durations, and appends `delta_angle_rad` (body-FRD rad) and `delta_velocity_m_s` (body-FRD specific-force integral, m/s). The first sample establishes a baseline and carries zero deltas; subsequent samples use trapezoidal integration. The fields are appended after the previous members so the offsets of the existing message members remain unchanged.
