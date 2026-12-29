@@ -81,6 +81,15 @@ TEST(ControlAllocatorClosedLoop, VerticalAndThreeAxisAttitudePlantTracksAltitude
     Plant plant{};
     // Four 2 ms samples model a fixed 8 ms actuator/ESC response delay.
     std::array<ActuatorMotors, 4U> actuator_delay{};
+    // Message defaults are invalid NaNs; initialize the delayed actuator
+    // history to an explicit, valid zero-command state for startup latency.
+    for (auto& sample : actuator_delay) {
+        sample.valid = true;
+        sample.valid_mask = 0x0FU;
+        for (float& command : sample.control) {
+            command = 0.0F;
+        }
+    }
     constexpr float target_z_m = -1.0F; // One metre climb in NED.
     constexpr float altitude_kp = 4.0F;
     constexpr float altitude_kd = 3.2F;
