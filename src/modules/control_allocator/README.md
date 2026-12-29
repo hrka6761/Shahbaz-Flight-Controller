@@ -7,3 +7,39 @@ The v1 quad supports vertical-only, non-reversing thrust: lateral thrust and pos
 `ControlAllocatorStatus.achieved_thrust` reports the mean motor command after slew limiting, not the pre-slew demand. A slew-limited output reports `MotorLimit`; mixer priority and axis saturation are reported separately.
 
 No physical plant claim is made by unit-level mixer checks. Closed-loop results require a documented plant model and later comparison with measured mass, inertia, thrust curve, actuator delay, and motor/ESC signs. Confirm motor order and yaw direction on the assembled frame **without propellers** before connecting propellers or arming.
+
+## Closed-loop Host Plant regression (T6.5)
+
+`test/unit/control_allocator_closed_loop_test.cpp` connects the production
+`ControlAllocatorModule` and Quad-X mixer to a deterministic synthetic Plant.
+The Plant integrates local-NED vertical position/velocity and all three
+body-FRD angular axes using the four motor commands. The controller applies
+bounded vertical PD, attitude PD, the production allocator's motor slew limit,
+and explicit invalid/stale-input rejection.
+
+The 30 s scenario includes a 1 m climb, altitude hold, a bounded vertical gust,
+and brief roll/yaw torque disturbances. It asserts finite bounded motor
+outputs, the configured per-step slew bound, bounded altitude overshoot,
+small mean altitude error over the final 5 s, and bounded attitude excursion.
+A second scenario proves that stale input invalidates outputs rather than
+replaying the previous motor command.
+
+### Synthetic Plant assumptions and interpretation
+
+- Mass: 1.2 kg; diagonal inertia: (0.020, 0.020, 0.040) kg·m².
+- Per-motor thrust: (F_i = m g u_i^2), with normalized motor command
+  (u_i in [0,1]); this makes (u_i=0.5) the nominal level-hover point.
+- Maximum normalized axis torque scale: 0.80 N·m; simple linear motor-mix
+  projection, diagonal rotational dynamics, and 0.025 N·m/(rad/s) rate damping.
+- Fixed integration step: 2 ms; vertical acceleration includes gravity,
+  thrust-vector vertical projection, and a bounded synthetic gust.
+- Controller gains and disturbance durations are fixed in the test source.
+  These are regression fixtures, not identified airframe or ESC parameters.
+
+This is a deliberately transparent vertical-plus-three-axis-attitude test
+Plant, not a validated aerodynamic 6-DoF model. The numerical assertions are
+regression bounds for these stated assumptions only. They are not PRD flight
+acceptance limits, hover-thrust calibration, proof of real-world stability,
+or permission to install propellers. Mass, center of gravity, inertia,
+motor/propeller thrust curves, motor order/signs, actuator delay, and ESC
+response must later be measured and compared during safe bench/HIL work.
