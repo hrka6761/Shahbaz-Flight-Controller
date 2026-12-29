@@ -10,6 +10,7 @@
 #include "messages.hpp"
 #include "shahbaz/drivers/ms5611/MS5611.hpp"
 #include "shahbaz/middleware/work_queue/WorkQueue.hpp"
+#include "shahbaz/middleware/uorb/Topic.hpp"
 #include "shahbaz/platform/hrt.hpp"
 
 namespace shahbaz::drivers::ms5611 {
@@ -27,6 +28,7 @@ class MS5611WorkItem final : public middleware::work_queue::WorkItem {
 public:
     using ClockNow = platform::hrt_abstime (*)(void*) noexcept;
     using SampleCallback = void (*)(void* context, const msg::SensorBaro& sample) noexcept;
+    using BaroTopic = middleware::uorb::Topic<msg::SensorBaro>;
 
     enum class State : std::uint8_t {
         Stopped,
@@ -54,6 +56,25 @@ public:
     {
     }
 
+    /** @brief Construct a worker that publishes directly to the SensorBaro uORB topic. */
+    MS5611WorkItem(
+        middleware::work_queue::WorkQueue& queue,
+        MS5611& sensor,
+        ClockNow clock_now,
+        void* clock_context,
+        BaroTopic& topic,
+        const Oversampling oversampling = Oversampling::Osr1024) noexcept
+        : WorkItem(queue, clock_now, clock_context),
+          sensor_(sensor),
+          clock_now_(clock_now),
+          clock_context_(clock_context),
+          callback_(nullptr),
+          callback_context_(nullptr),
+          topic_(&topic),
+          oversampling_(oversampling)
+    {
+    }
+
     MS5611WorkItem(const MS5611WorkItem&) = delete;
     MS5611WorkItem& operator=(const MS5611WorkItem&) = delete;
 
@@ -61,7 +82,7 @@ public:
     [[nodiscard]] Status start() noexcept
     {
         if (started_.load(std::memory_order_acquire) ||
-            clock_now_ == nullptr || callback_ == nullptr ||
+            clock_now_ == nullptr || (callback_ == nullptr && topic_ == nullptr) ||
             MS5611::conversion_delay_us(oversampling_) == 0U) {
             return Status::InvalidData;
         }
@@ -77,6 +98,7 @@ public:
         state_.store(State::WaitingForReset, std::memory_order_release);
         const auto schedule_status = ScheduleDelayed(MS5611::kResetDelayUs);
         if (schedule_status != middleware::work_queue::WorkQueueStatus::Ok) {
+            (void)ScheduleClear();
             started_.store(false, std::memory_order_release);
             state_.store(State::Fault, std::memory_order_release);
             last_status_.store(Status::ScheduleError, std::memory_order_release);
@@ -142,7 +164,11 @@ public:
                     sample.pressure_pa = reading.pressure_pa;
                     sample.temperature_c = reading.temperature_c;
                     sample.valid = true;
-                    callback_(callback_context_, sample);
+                    if (topic_ != nullptr) {
+                        (void)topic_->publish(sample);
+                    } else {
+                        callback_(callback_context_, sample);
+                    }
                     successful_samples_.fetch_add(1U, std::memory_order_relaxed);
                 } else if (status == Status::Ok) {
                     status = Status::InvalidData;
@@ -211,6 +237,7 @@ private:
     void* clock_context_;
     SampleCallback callback_;
     void* callback_context_;
+    BaroTopic* topic_{nullptr};
     Oversampling oversampling_;
     std::atomic<State> state_{State::Stopped};
     std::atomic<Status> last_status_{Status::NotInitialized};

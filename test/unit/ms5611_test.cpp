@@ -10,6 +10,7 @@
 #include "shahbaz/drivers/ms5611/MS5611.hpp"
 #include "shahbaz/drivers/ms5611/MS5611WorkItem.hpp"
 #include "shahbaz/middleware/work_queue/WorkQueue.hpp"
+#include "shahbaz/middleware/uorb/Topic.hpp"
 
 namespace {
 
@@ -20,6 +21,8 @@ using shahbaz::drivers::ms5611::Reading;
 using shahbaz::drivers::ms5611::Status;
 using shahbaz::middleware::work_queue::WorkQueue;
 using shahbaz::middleware::work_queue::WorkQueueStatus;
+using shahbaz::middleware::uorb::Topic;
+using shahbaz::middleware::uorb::TopicStatus;
 using shahbaz::platform::I2cStatus;
 
 std::array<std::uint16_t, 8U> make_prom()
@@ -340,6 +343,57 @@ TEST(MS5611WorkItem, RunsResetPromD2D1AndPublishesOneCompleteSample)
 
     EXPECT_EQ(worker.stop(), WorkQueueStatus::Ok);
     EXPECT_EQ(worker.state(), MS5611WorkItem::State::Stopped);
+}
+
+TEST(MS5611WorkItem, PublishesSensorBaroDirectlyToUorb)
+{
+    Ms5611Bus bus;
+    MS5611 sensor{bus};
+    shahbaz::test::FakeClock clock;
+    shahbaz::test::HostMutex queue_mutex;
+    shahbaz::test::HostMutex topic_data_mutex;
+    shahbaz::test::HostMutex topic_callback_mutex;
+    WorkQueue queue{queue_mutex};
+    Topic<shahbaz::msg::SensorBaro> topic{
+        shahbaz::msg::TopicId::SensorBaro, topic_data_mutex, topic_callback_mutex};
+    MS5611WorkItem worker{queue, sensor, &fake_now, &clock, topic};
+
+    shahbaz::msg::SensorBaro output{};
+    std::uint64_t generation = 0U;
+    EXPECT_EQ(topic.copy(output, generation), TopicStatus::NotPublished);
+    ASSERT_EQ(worker.start(), Status::Ok);
+    advance_and_run(clock, queue, MS5611::kResetDelayUs);
+    advance_and_run(clock, queue, MS5611::conversion_delay_us(Oversampling::Osr1024));
+    advance_and_run(clock, queue, MS5611::conversion_delay_us(Oversampling::Osr1024));
+
+    ASSERT_EQ(topic.copy(output, generation), TopicStatus::Ok);
+    EXPECT_TRUE(output.valid);
+    EXPECT_NEAR(output.temperature_c, 20.07F, 0.05F);
+    EXPECT_NEAR(output.pressure_pa, 100009.0F, 5.0F);
+    EXPECT_EQ(worker.successful_samples(), 1U);
+    EXPECT_EQ(worker.stop(), WorkQueueStatus::Ok);
+}
+
+TEST(MS5611WorkItem, BadPromDoesNotPublishToSensorBaroTopic)
+{
+    Ms5611Bus bus;
+    bus.prom[1U] ^= 0x0001U;
+    MS5611 sensor{bus};
+    shahbaz::test::FakeClock clock;
+    shahbaz::test::HostMutex queue_mutex;
+    shahbaz::test::HostMutex topic_data_mutex;
+    shahbaz::test::HostMutex topic_callback_mutex;
+    WorkQueue queue{queue_mutex};
+    Topic<shahbaz::msg::SensorBaro> topic{
+        shahbaz::msg::TopicId::SensorBaro, topic_data_mutex, topic_callback_mutex};
+    MS5611WorkItem worker{queue, sensor, &fake_now, &clock, topic};
+
+    ASSERT_EQ(worker.start(), Status::Ok);
+    advance_and_run(clock, queue, MS5611::kResetDelayUs);
+    shahbaz::msg::SensorBaro output{};
+    std::uint64_t generation = 0U;
+    EXPECT_EQ(topic.copy(output, generation), TopicStatus::NotPublished);
+    EXPECT_EQ(worker.last_status(), Status::BadCrc);
 }
 
 TEST(MS5611WorkItem, BadPromNackAndZeroAdcNeverPublishAValidSample)
