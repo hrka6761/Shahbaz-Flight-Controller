@@ -129,9 +129,9 @@ TEST(ControlAllocatorClosedLoop, VerticalAndThreeAxisAttitudePlantTracksAltitude
         torque.valid = true;
         for (std::size_t axis = 0U; axis < 3U; ++axis) {
             const float measured_angle = plant.angle_rad[axis] +
-                0.0005F * std::sin(static_cast<float>(step) * (0.11F + 0.03F * axis));
+                0.0005F * std::sin(static_cast<float>(step) * (0.11F + 0.03F * static_cast<float>(axis)));
             const float measured_rate = plant.rate_rad_s[axis] +
-                0.002F * std::sin(static_cast<float>(step) * (0.23F + 0.02F * axis));
+                0.002F * std::sin(static_cast<float>(step) * (0.23F + 0.02F * static_cast<float>(axis)));
             const float requested_nm =
                 -attitude_kp * measured_angle - attitude_kd * measured_rate;
             torque.xyz[axis] = std::clamp(
