@@ -317,7 +317,7 @@ TEST(RateControlCore, RejectsDuplicateOutOfOrderAndMismatchedImuIntervals)
     ASSERT_TRUE(fresh_core.update(make_imu(first),
                                   make_setpoint(first), make_land(first),
                                   make_allocation(first), first, torque));
-    EXPECT_FALSE(fresh_core.update(make_imu(first + 4000U, {}, 0.002F),
+    EXPECT_FALSE(fresh_core.update(make_imu(first + 4000U, {}, 0.001F),
                                    make_setpoint(first + 4000U),
                                    make_land(first + 4000U),
                                    make_allocation(first + 4000U),
