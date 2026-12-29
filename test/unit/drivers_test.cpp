@@ -135,6 +135,18 @@ TEST(Drivers, SensorHelpersInvalidateOutputWhenInputOrScaleIsInvalid)
     EXPECT_FALSE(invalid_gyro_scale.publish(raw, 10U, gyro));
     EXPECT_FALSE(gyro.valid);
     EXPECT_FALSE(gyro.clipping);
+
+    const std::int16_t full_scale[3U]{
+        std::numeric_limits<std::int16_t>::max(), 0, 0};
+    shahbaz::drivers::AccelHelper overflowing_accel_scale{
+        std::numeric_limits<float>::max()};
+    EXPECT_FALSE(overflowing_accel_scale.publish(full_scale, 11U, accel));
+    EXPECT_FALSE(accel.valid);
+
+    shahbaz::drivers::GyroHelper overflowing_gyro_scale{
+        std::numeric_limits<float>::max()};
+    EXPECT_FALSE(overflowing_gyro_scale.publish(full_scale, 11U, gyro));
+    EXPECT_FALSE(gyro.valid);
 }
 
 TEST(Drivers, LedControllerUsesFakeClockForBlinkAndStatus)
