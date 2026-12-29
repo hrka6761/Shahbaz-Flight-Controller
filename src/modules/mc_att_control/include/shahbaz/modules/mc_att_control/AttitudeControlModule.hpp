@@ -232,8 +232,11 @@ public:
                 have_previous_attitude_sample_ = true;
             } else {
                 publish_invalid(now_us);
-                // Keep the last valid reference state when a target is rejected;
-                // the invalid sample is not consumed as a new timing epoch.
+                // The attitude sample itself was consumed, even when its target
+                // quaternion was rejected. Advance only the timing epoch; the
+                // controller has preserved its last valid reference.
+                previous_attitude_sample_us_ = attitude_sample_.timestamp_sample;
+                have_previous_attitude_sample_ = true;
             }
         }
 
