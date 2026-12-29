@@ -6,6 +6,7 @@
 
 #include "common/mavlink.h"
 #include "shahbaz/modules/wifi_link/WifiLink.hpp"
+#include "shahbaz/modules/wifi_link/MavlinkTelemetryEncoder.hpp"
 
 namespace {
 
@@ -70,11 +71,14 @@ struct Capture final {
     std::array<shahbaz::msg::VehicleCommand, 8U> commands{};
     std::array<mavlink_command_ack_t, 8U> acknowledgements{};
     std::array<std::uint32_t, 8U> ack_peers{};
+    std::array<std::uint32_t, 8U> telemetry_peers{};
+    std::array<std::uint32_t, 8U> telemetry_message_ids{};
     std::array<shahbaz::msg::LinkStatus, 8U> links{};
     std::array<std::uint32_t, 8U> link_peers{};
     std::size_t manual_count{0U};
     std::size_t command_count{0U};
     std::size_t ack_count{0U};
+    std::size_t telemetry_count{0U};
     std::size_t link_count{0U};
 };
 
@@ -104,14 +108,21 @@ void send_mavlink(void* context, const std::uint32_t peer_id,
                   const mavlink_message_t& message) noexcept
 {
     auto& capture = *static_cast<Capture*>(context);
-    if (capture.ack_count >= capture.acknowledgements.size() ||
-        message.msgid != MAVLINK_MSG_ID_COMMAND_ACK) {
+    if (message.msgid == MAVLINK_MSG_ID_COMMAND_ACK) {
+        if (capture.ack_count >= capture.acknowledgements.size()) {
+            return;
+        }
+        mavlink_msg_command_ack_decode(
+            &message, &capture.acknowledgements[capture.ack_count]);
+        capture.ack_peers[capture.ack_count] = peer_id;
+        ++capture.ack_count;
         return;
     }
-    mavlink_msg_command_ack_decode(
-        &message, &capture.acknowledgements[capture.ack_count]);
-    capture.ack_peers[capture.ack_count] = peer_id;
-    ++capture.ack_count;
+    if (capture.telemetry_count < capture.telemetry_peers.size()) {
+        capture.telemetry_peers[capture.telemetry_count] = peer_id;
+        capture.telemetry_message_ids[capture.telemetry_count] = message.msgid;
+        ++capture.telemetry_count;
+    }
 }
 
 void publish_link(void* context, const std::uint32_t peer_id,
@@ -215,7 +226,7 @@ TEST(WifiLink, AllowsOnlyTheFirstClaimingPeerToControl)
     EXPECT_EQ(capture.acknowledgements[0U].result, MAV_RESULT_ACCEPTED);
     EXPECT_EQ(capture.ack_peers[1U], 20U);
     EXPECT_EQ(capture.acknowledgements[1U].result,
-              MAV_RESULT_NOT_IN_CONTROL);
+              MAV_RESULT_TEMPORARILY_REJECTED);
     EXPECT_EQ(link.owner_peer_id(), 10U);
 
     receive(link, 20U, make_manual_control(), 1000400U, callbacks);
@@ -242,7 +253,7 @@ TEST(WifiLink, NonOwnerCommandIsAcknowledgedAsNotInControl)
     ASSERT_EQ(capture.ack_count, 2U);
     EXPECT_EQ(capture.acknowledgements[1U].command, MAV_CMD_NAV_LAND);
     EXPECT_EQ(capture.acknowledgements[1U].result,
-              MAV_RESULT_NOT_IN_CONTROL);
+              MAV_RESULT_TEMPORARILY_REJECTED);
     EXPECT_EQ(capture.command_count, 0U);
 }
 
@@ -315,4 +326,29 @@ TEST(WifiLink, DoesNotTreatUncalibratedRssiAsGood)
     EXPECT_EQ(status.signal_quality, shahbaz::msg::SignalQuality::Unknown);
     EXPECT_TRUE(status.connected);
     EXPECT_EQ(status.active_client_id, 0U);
+}
+
+
+TEST(WifiLink, BroadcastsTelemetryOnlyToPeersWithFreshHeartbeat)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+    receive(link, 20U, make_heartbeat(), 1000100U, callbacks);
+
+    shahbaz::msg::VehicleStatus vehicle{};
+    vehicle.valid = true;
+    mavlink_message_t telemetry{};
+    ASSERT_TRUE(shahbaz::modules::wifi_link::MavlinkTelemetryEncoder::heartbeat(
+        vehicle, shahbaz::modules::wifi_link::MavlinkIdentity{}, telemetry));
+
+    EXPECT_EQ(link.broadcast_telemetry(telemetry, 1000200U, callbacks), 2U);
+    ASSERT_EQ(capture.telemetry_count, 2U);
+    EXPECT_EQ(capture.telemetry_peers[0U], 10U);
+    EXPECT_EQ(capture.telemetry_peers[1U], 20U);
+    EXPECT_EQ(capture.telemetry_message_ids[0U], MAVLINK_MSG_ID_HEARTBEAT);
+
+    EXPECT_EQ(link.broadcast_telemetry(telemetry, 5000200U, callbacks), 0U);
 }

@@ -114,7 +114,8 @@ public:
             // Commander health checks must never be bypassed by the link layer.
             if (!std::isfinite(input.param1) ||
                 (input.param1 != 0.0F && input.param1 != 1.0F) ||
-                (std::isfinite(input.param2) && input.param2 != 0.0F)) {
+                !zero_or_nan(input.param2) ||
+                !unused_parameters_default(input, 1U)) {
                 return MappingStatus::InvalidParameter;
             }
             mapped = input.param1 == 1.0F
@@ -126,8 +127,16 @@ public:
             // MAV_CMD_NAV_TAKEOFF param7 is the target altitude in metres.
             // Zero/NaN means use the FC's configured default; negative heights
             // are not meaningful for the v1 local takeoff contract.
-            if (std::isfinite(input.param7)) {
-                if (input.param7 < 0.0F) {
+            if (!zero_or_nan(input.param1) ||
+                !zero_or_nan(input.param2) ||
+                !zero_or_nan(input.param3) ||
+                !zero_or_nan(input.param4) ||
+                !zero_or_nan(input.param5) ||
+                !zero_or_nan(input.param6)) {
+                return MappingStatus::InvalidParameter;
+            }
+            if (!std::isnan(input.param7)) {
+                if (!std::isfinite(input.param7) || input.param7 < 0.0F) {
                     return MappingStatus::InvalidParameter;
                 }
                 if (input.param7 > 0.0F) {
@@ -139,13 +148,17 @@ public:
             break;
 
         case MAV_CMD_NAV_LAND:
+            if (!unused_parameters_default(input, 0U)) {
+                return MappingStatus::InvalidParameter;
+            }
             mapped = msg::VehicleCommandId::Land;
             break;
 
         case MAV_CMD_USER_1:
             // MAV_CMD_USER_1 is the standard reserved application command used
             // for explicit ownership claim/takeover; param1 must equal 1.
-            if (!std::isfinite(input.param1) || input.param1 != 1.0F) {
+            if (!std::isfinite(input.param1) || input.param1 != 1.0F ||
+                !unused_parameters_default(input, 1U)) {
                 return MappingStatus::InvalidParameter;
             }
             mapped = msg::VehicleCommandId::TakeoverControl;
@@ -171,6 +184,26 @@ private:
     [[nodiscard]] static bool axis_valid(const std::int16_t value) noexcept
     {
         return value >= -1000 && value <= 1000;
+    }
+
+    [[nodiscard]] static bool zero_or_nan(const float value) noexcept
+    {
+        return std::isnan(value) || value == 0.0F;
+    }
+
+    [[nodiscard]] static bool unused_parameters_default(
+        const mavlink_command_long_t& input,
+        const std::size_t first_parameter_index) noexcept
+    {
+        const float parameters[7U]{
+            input.param1, input.param2, input.param3, input.param4,
+            input.param5, input.param6, input.param7};
+        for (std::size_t index = first_parameter_index; index < 7U; ++index) {
+            if (!zero_or_nan(parameters[index])) {
+                return false;
+            }
+        }
+        return true;
     }
 };
 

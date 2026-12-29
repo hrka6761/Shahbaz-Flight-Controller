@@ -14,9 +14,19 @@ transport_closed must be called when the DTLS session closes. tick must be calle
 - A peer becomes connected only after a fresh HEARTBEAT from a MAVLink GCS (MAV_TYPE_GCS plus MAV_AUTOPILOT_INVALID).
 - The first peer with a fresh heartbeat to issue COMMAND_LONG / MAV_CMD_USER_1 with param1 = 1 claims control. Parameters 2–7 must be zero or NaN. A later peer receives COMMAND_ACK / MAV_RESULT_NOT_IN_CONTROL.
 - Only the owner may issue MANUAL_CONTROL or flight commands. Manual input is mapped using MAVLink axes (x pitch, y roll, r yaw) and Shahbaz's normalized [0,1] multicopter throttle.
-- COMMAND_LONG requests are mapped to VehicleCommand and acknowledged with the standard MAVLink COMMAND_ACK. Unsupported and invalid commands receive standard MAVLink result codes.
+- COMMAND_LONG requests are mapped to VehicleCommand and acknowledged with the standard MAVLink COMMAND_ACK. Unsupported commands receive MAV_RESULT_UNSUPPORTED; parameter errors receive MAV_RESULT_DENIED; a missing heartbeat or occupied control lease receives MAV_RESULT_TEMPORARILY_REJECTED.
 - Owner transport close or heartbeat expiry releases the lease and sets awaiting_takeover. A new fresh heartbeat plus a new explicit claim is required before control resumes.
 - RSSI thresholds have no radio-specific defaults. Until configured from measured board data, RSSI classification is Unknown. CRITICAL is informational and does not request landing.
+
+## Telemetry mapping
+
+- HEARTBEAT reports QUADROTOR, armed state and Commander failsafe state.
+- HIGHRES_IMU maps body-FRD acceleration (m/s²) and angular rate (rad/s); invalid sensor groups are NaN and are not marked in fields_updated.
+- SCALED_PRESSURE converts Pa to hPa and Celsius to centi-degrees Celsius. Unavailable differential pressure is NaN.
+- ALTITUDE maps barometric relative altitude to altitude_relative (positive up); unsupported altitude references and bottom clearance remain NaN.
+- DISTANCE_SENSOR converts metres to centimetres, uses the downward-facing laser orientation and only publishes range_status == 0 samples.
+- HYGROMETER_SENSOR uses the MAVLink centi-degree Celsius and centi-percent units.
+- WIFI_RSSI is reported with NAMED_VALUE_FLOAT as signed dBm only while the link has a valid measured RSSI. RSSI quality never commands a landing.
 
 ## Integration boundary
 

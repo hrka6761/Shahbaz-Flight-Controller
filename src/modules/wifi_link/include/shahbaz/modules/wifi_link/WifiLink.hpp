@@ -179,6 +179,28 @@ public:
         publish_all_status(last_now_us_, callbacks);
     }
 
+    /** @brief Send telemetry to every authenticated peer with a fresh heartbeat. */
+    [[nodiscard]] std::size_t broadcast_telemetry(
+        const mavlink_message_t& message,
+        const std::uint64_t now_us,
+        const WifiLinkCallbacks& callbacks) const noexcept
+    {
+        if (!valid_config_ || now_us == 0U ||
+            message.len == 0U || message.len > MAVLINK_MAX_PAYLOAD_LEN ||
+            callbacks.send_mavlink == nullptr) {
+            return 0U;
+        }
+
+        std::size_t sent = 0U;
+        for (const auto& peer : peers_) {
+            if (peer.occupied && peer.heartbeat.fresh(peer.peer_id, now_us)) {
+                callbacks.send_mavlink(callbacks.context, peer.peer_id, message);
+                ++sent;
+            }
+        }
+        return sent;
+    }
+
     [[nodiscard]] msg::LinkStatus link_status(
         const std::uint32_t peer_id,
         const std::uint64_t now_us) const noexcept
@@ -348,14 +370,14 @@ private:
                          MAV_RESULT_TEMPORARILY_REJECTED, callbacks);
             } else {
                 send_ack(peer.peer_id, message, wire.command,
-                         MAV_RESULT_NOT_IN_CONTROL, callbacks);
+                         MAV_RESULT_TEMPORARILY_REJECTED, callbacks);
             }
             return;
         }
 
         if (!sessions_.is_owner(peer.peer_id)) {
             send_ack(peer.peer_id, message, wire.command,
-                     MAV_RESULT_NOT_IN_CONTROL, callbacks);
+                     MAV_RESULT_TEMPORARILY_REJECTED, callbacks);
             return;
         }
 

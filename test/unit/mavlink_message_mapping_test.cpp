@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <limits>
 
 #include <gtest/gtest.h>
 
@@ -333,4 +334,38 @@ TEST(RssiClassifier, InvalidMeasurementsOrUncalibratedThresholdsAreUnknown) {
               shahbaz::msg::SignalQuality::Unknown);
     EXPECT_EQ(RssiClassifier::classify(-70, true, RssiThresholds{-70, -60}),
               shahbaz::msg::SignalQuality::Unknown);
+}
+
+
+TEST(MavlinkMessageMapper, RejectsInfiniteAndNonDefaultReservedParameters)
+{
+    shahbaz::msg::VehicleCommand output{};
+    auto message = make_command_long(
+        1U, MAV_COMP_ID_AUTOPILOT1, MAV_CMD_COMPONENT_ARM_DISARM,
+        1.0F, std::numeric_limits<float>::infinity());
+    EXPECT_EQ(MavlinkMessageMapper::command_long(
+        message, MavlinkTarget{}, 42U, 1U, 100U, output),
+        MappingStatus::InvalidParameter);
+    EXPECT_FALSE(output.valid);
+
+    (void)mavlink_msg_command_long_pack(
+        255U, MAV_COMP_ID_MISSIONPLANNER, &message,
+        1U, MAV_COMP_ID_AUTOPILOT1, MAV_CMD_NAV_LAND, 0U,
+        0.0F, 0.0F, 5.0F, 0.0F, 0.0F, 0.0F, 0.0F);
+    EXPECT_EQ(MavlinkMessageMapper::command_long(
+        message, MavlinkTarget{}, 42U, 2U, 200U, output),
+        MappingStatus::InvalidParameter);
+    EXPECT_FALSE(output.valid);
+}
+
+TEST(MavlinkMessageMapper, RejectsInfiniteTakeoffAltitude)
+{
+    shahbaz::msg::VehicleCommand output{};
+    auto message = make_command_long(
+        1U, MAV_COMP_ID_AUTOPILOT1, MAV_CMD_NAV_TAKEOFF,
+        0.0F, 0.0F, std::numeric_limits<float>::infinity());
+    EXPECT_EQ(MavlinkMessageMapper::command_long(
+        message, MavlinkTarget{}, 42U, 1U, 100U, output),
+        MappingStatus::InvalidParameter);
+    EXPECT_FALSE(output.valid);
 }
