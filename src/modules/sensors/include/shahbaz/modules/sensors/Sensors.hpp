@@ -420,8 +420,10 @@ struct VehicleIMUConfig final {
 class VehicleIMU final {
 public:
     explicit VehicleIMU(
-        sensor_calibration::AccelerometerCalibration accel = {},
-        sensor_calibration::GyroscopeCalibration gyro = {},
+        sensor_calibration::AccelerometerCalibration accel =
+            sensor_calibration::AccelerometerCalibration{},
+        sensor_calibration::GyroscopeCalibration gyro =
+            sensor_calibration::GyroscopeCalibration{},
         VehicleIMUConfig config = {}) noexcept
         : accel_(accel), gyro_(gyro), config_(config)
     {
