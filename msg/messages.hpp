@@ -87,8 +87,9 @@ struct DistanceSensor final {
     float current_distance_m{kInvalidFloat}; ///< Measured range, m.
     float min_distance_m{kInvalidFloat}; ///< Configured valid lower range, m.
     float max_distance_m{kInvalidFloat}; ///< Configured valid upper range, m.
-    std::uint8_t signal_quality{0U}; ///< Quality in [0,100], zero means unavailable.
-    bool valid{false}; ///< False until the payload has been validated.
+    std::uint8_t signal_quality{0U}; ///< Estimated return-signal quality in [0,100].
+    std::uint8_t range_status{0xFFU}; ///< ST VL53L0X API RangeStatus; 0 means valid, 0xFF means unavailable.
+    bool valid{false}; ///< False until status, quality, range and freshness have been validated.
 };
 
 /** @brief Ambient temperature and relative humidity measurement. */
