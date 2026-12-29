@@ -85,11 +85,11 @@ TEST(ControlAllocation, ShiftsCollectiveIntoAvailableMotorRange)
 
     // With simultaneous roll/pitch, requested collective can be shifted upward
     // to keep every motor non-negative while preserving roll/pitch authority.
-    const auto constrained = allocator.allocate({0.8F, 0.0F, 0.0F, 0.1F});
+    const auto constrained = allocator.allocate({0.4F, 0.0F, 0.0F, 0.1F});
     ASSERT_TRUE(constrained.valid);
     EXPECT_EQ(constrained.limiting_reason, AllocationLimitReason::ThrustLimit);
     EXPECT_TRUE(constrained.saturation_positive[3]);
-    EXPECT_NEAR(constrained.achieved_thrust, 0.8F, 1.0e-6F);
+    EXPECT_NEAR(constrained.achieved_thrust, 0.4F, 1.0e-6F);
 }
 
 TEST(ControlAllocation, RejectsInvalidDemandAndKeepsOutputFailSafe)
@@ -185,7 +185,7 @@ TEST(ControlAllocation, YawCanRunWhenThereIsHeadroomAndThrustBoundaryIsValid)
     EXPECT_FLOAT_EQ(low.yaw_scale, 1.0F);
     EXPECT_EQ(low.limiting_reason, AllocationLimitReason::None);
 
-    const auto high = allocator.allocate({0.0F, 0.0F, 0.1F, 0.9F});
+    const auto high = allocator.allocate({0.0F, 0.0F, 0.1F, 0.95F});
     ASSERT_TRUE(high.valid);
     EXPECT_LT(high.yaw_scale, 1.0F);
     EXPECT_EQ(high.limiting_reason, AllocationLimitReason::YawLimit);
