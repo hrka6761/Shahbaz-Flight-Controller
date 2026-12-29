@@ -27,7 +27,8 @@
 | دادهٔ زندهٔ IMU | `HIGHRES_IMU` |
 | فشارسنج | `SCALED_PRESSURE` |
 | فاصله‌سنج ToF | `DISTANCE_SENSOR` |
-| کیفیت لینک/RSSI | `RADIO_STATUS` یا پیام استاندارد `NAMED_VALUE_*` طبق mapping نهایی |
+| RSSI و کیفیت لینک | `NAMED_VALUE_FLOAT/WIFI_RSSI` و `NAMED_VALUE_INT/WIFI_QUAL` (1=Good, 2=Weak, 3=Critical) |
+| مدت پرواز | `NAMED_VALUE_INT/FLIGHT_MS` |
 | درخواست مالکیت کنترل | `COMMAND_LONG` با `MAV_CMD_USER_1` و پارامتر قراردادی مستند |
 
 از پیام‌های `common` استفاده می‌شود؛ در v1 dialect خصوصی جدید ساخته نمی‌شود. mapping نهایی واحدها، علامت محورها، مقادیر نامعتبر و نرخ انتشار باید با تست‌های golden-vector در هر دو سمت قفل شود.
@@ -54,11 +55,13 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 احراز هویت DTLS به‌تنهایی مجوز کنترل نیست. هر peer پس از DTLS می‌تواند Heartbeat بفرستد؛ وضعیت اتصال معتبر فقط پس از دریافت `HEARTBEAT` تازه از همان peer برقرار می‌شود.
 
-`SessionManager` در Flight Controller مالک کنترل را با شناسهٔ opaque همان DTLS peer نگه می‌دارد. اولین peer احراز‌شده‌ای که درخواست کنترل معتبر `MAV_CMD_USER_1` ارسال کند مالک می‌شود. تا زمان آزادسازی یا قطع/انقضای session مالک فعلی، تمام فرمان‌های کنترلی peerهای دیگر رد و برای commandهای قابل acknowledgement پاسخ `COMMAND_ACK` مناسب ارسال می‌شود. peer دوم می‌تواند برای مشاهده متصل بماند، ولی مجاز به کنترل نیست.
+`SessionManager` در Flight Controller مالک کنترل را با شناسهٔ opaque همان DTLS peer نگه می‌دارد. API ورودی از نوع `DtlsPeerSession` است؛ این handle سازندهٔ عمومی ندارد و فقط `shahbaz::platform::esp32s3::DtlsServer` پس از handshake موفق می‌تواند آن را بسازد (در تست‌ها از mock factory استفاده می‌شود). اولین Heartbeat معتبر، `sysid/compid` GCS را به همان session مقید می‌کند و source متفاوت در ادامه رد می‌شود. اولین peer احراز‌شده‌ای که درخواست کنترل معتبر `MAV_CMD_USER_1` ارسال کند مالک می‌شود. تا زمان آزادسازی یا قطع/انقضای session مالک فعلی، تمام فرمان‌های کنترلی peerهای دیگر رد می‌شوند؛ برای claim مشغول/peer غیرمالک `COMMAND_ACK/MAV_RESULT_TEMPORARILY_REJECTED`، پارامتر نامعتبر `MAV_RESULT_DENIED` و command پشتیبانی‌نشده `MAV_RESULT_UNSUPPORTED` ارسال می‌شود. peer دوم می‌تواند برای مشاهده متصل بماند، ولی مجاز به کنترل نیست.
 
 `RSSI` به سه سطح GOOD/WEAK/CRITICAL طبقه‌بندی می‌شود. ورود به CRITICAL فقط هشدار است و به‌تنهایی نباید فرمان فرود یا تغییر حالت پرواز تولید کند. آستانه‌ها تا زمان اندازه‌گیری واقعی قابل تنظیم و غیرقطعی هستند.
 
 ### 5. اعتبار و تازگی تله‌متری
+
+پیاده‌سازی encoder در شاخهٔ T7.1 اکنون این mappingها را دارد: `HIGHRES_IMU` از `SensorCombined` با NaN/`fields_updated`؛ `SCALED_PRESSURE` با Pa→hPa و °C→centi-°C؛ `ALTITUDE.altitude_relative` با ارتفاع مثبت‌روبه‌بالا؛ `DISTANCE_SENSOR` با m→cm و orientation رو به پایین؛ `HYGROMETER_SENSOR` با centi-°C/centi-%؛ `NAMED_VALUE_INT/FLIGHT_MS`؛ `NAMED_VALUE_FLOAT/WIFI_RSSI` و `NAMED_VALUE_INT/WIFI_QUAL`. نمونه‌های stale یا future بر اساس ساعت monotonic حذف می‌شوند. حدود freshness پیش‌فرض قابل تنظیم‌اند و باید با نرخ واقعی حسگر/برد در T8.4/HIL تأیید شوند.
 
 - مقادیر ناموجود/نامعتبر طبق قرارداد پیام MAVLink با مقدار invalid استاندارد (برای نمونه NaN در فیلدهای شناور یا `fields_updated` در `HIGHRES_IMU`) اعلام می‌شوند.
 - نمونهٔ منقضی نباید به‌صورت دادهٔ زنده منتشر شود؛ کلاینت نیز stale شدن هر stream را بر اساس زمان دریافت خودش تشخیص می‌دهد.
@@ -69,12 +72,14 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 ### T7.1 — لایهٔ کاربردی و سیاست لینک
 
-- پیاده‌سازی MAVLink 2 common parser/encoder و mapping به پیام‌های داخلی شهباز.
-- مدیریت مالکیت انحصاری بر اساس DTLS peer معتبر، Heartbeat، RSSI و تازگی داده‌ها.
-- unit/integration tests روی Host با transport امن Mock.
+- پیاده‌سازی MAVLink 2 common parser/encoder و mapping به پیام‌های داخلی شهباز؛ هستهٔ `WifiLink` در PR #27 اضافه شده است.
+- مدیریت مالکیت انحصاری بر اساس handle نوع‌دار DTLS peer، Heartbeat، source identity ثابت، RSSI و تازگی داده‌ها؛ core به‌صورت fixed-memory و single-executor طراحی شده است.
+- unit/integration tests روی Host با DTLS peer mock؛ این mock فقط مرز API را می‌آزماید و اثبات DTLS یا امنیت transport نیست.
 - استفاده از کتابخانهٔ C رسمی MAVLink v2 و قفل‌کردن commit آن به‌صورت dependency ثابت.
 
 ### T8.4 — SoftAP، UDP و DTLS واقعی
+
+کلاس `DtlsPeerSession` در T7.1 فقط handle امن در مرز API را تعریف می‌کند؛ `DtlsServer` تولیدی هنوز در T8.4 ساخته نشده است. CI ساخت موجود ESP32-S3 فقط build فعلی firmware را بررسی می‌کند و به‌تنهایی اثبات نمی‌کند که transport DTLS یا Wi-Fi link در runtime سیم‌کشی شده‌اند.
 
 - پیاده‌سازی SoftAP رمزدار، UDP peer management و DTLS 1.2 server در `platform/esp32s3/`.
 - ارائهٔ یک secure peer transport به `wifi_link`؛ جزئیات socket/DTLS در ماژول policy قرار نمی‌گیرد.
