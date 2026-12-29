@@ -545,9 +545,11 @@ private:
             position_output.hagl_valid =
                 std::isfinite(position_output.hagl_uncertainty_m);
         }
-        if (position_output.z_valid && position_output.hagl_valid) {
+        if (position_output.z_valid && range_z_valid) {
             position_output.quality = last_range_result_.signal_quality;
         } else if (position_output.z_valid) {
+            // A live barometer may keep z valid while ToF is rejected or only
+            // usable for HAGL; do not report the rejected ToF quality for z.
             position_output.quality = 60U;
         } else if (position_output.hagl_valid) {
             position_output.quality = last_range_result_.signal_quality;

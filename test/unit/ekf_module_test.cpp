@@ -497,6 +497,93 @@ TEST(EkfEstimator, DelayedTofUsesAttitudeAtOrBeforeItsSampleTime)
     EXPECT_NEAR(position.hagl_m, 0.6F, 1.0e-5F);
 }
 
+TEST(EkfEstimator, FollowsAscentAndDescentTruthWithIndependentHagl)
+{
+    EkfEstimator estimator{};
+    VehicleAttitude attitude{};
+    VehicleLocalPosition position{};
+    std::uint64_t timestamp = 50000U;
+
+    ASSERT_TRUE(estimator.process(
+        make_imu(timestamp), make_baro(timestamp, 0.0F),
+        make_range(timestamp, 0.5F), make_land(timestamp),
+        timestamp, attitude, position));
+    ASSERT_TRUE(position.z_valid);
+    ASSERT_TRUE(position.hagl_valid);
+
+    float z_squared_error = 0.0F;
+    float hagl_squared_error = 0.0F;
+    std::size_t sample_count = 0U;
+    for (std::uint32_t step = 1U; step <= 200U; ++step) {
+        const float altitude_up_m = step <= 100U
+            ? static_cast<float>(step) * 0.002F
+            : static_cast<float>(200U - step) * 0.002F;
+        timestamp += 4000U;
+        ASSERT_TRUE(estimator.process(
+            make_imu(timestamp),
+            make_baro(timestamp, altitude_up_m),
+            make_range(timestamp, 0.5F + altitude_up_m),
+            make_land(timestamp, false),
+            timestamp,
+            attitude,
+            position));
+        ASSERT_TRUE(position.z_valid);
+        ASSERT_TRUE(position.hagl_valid);
+        const float z_error = position.z_m + altitude_up_m;
+        const float hagl_error = position.hagl_m - (0.5F + altitude_up_m);
+        z_squared_error += z_error * z_error;
+        hagl_squared_error += hagl_error * hagl_error;
+        ++sample_count;
+    }
+
+    ASSERT_GT(sample_count, 0U);
+    const float z_rms = std::sqrt(z_squared_error / static_cast<float>(sample_count));
+    const float hagl_rms =
+        std::sqrt(hagl_squared_error / static_cast<float>(sample_count));
+    EXPECT_LT(z_rms, 0.03F);
+    EXPECT_LT(hagl_rms, 0.01F);
+}
+
+TEST(EkfEstimator, FreshBarometerContinuesWhenTofTimesOut)
+{
+    EkfEstimator estimator{};
+    VehicleAttitude attitude{};
+    VehicleLocalPosition position{};
+
+    ASSERT_TRUE(estimator.process(
+        make_imu(10000U), make_baro(10000U, 0.1F),
+        make_range(10000U, 0.6F), make_land(10000U),
+        10000U, attitude, position));
+    ASSERT_TRUE(position.z_valid);
+    ASSERT_TRUE(position.hagl_valid);
+    const float previous_z = position.z_m;
+
+    ASSERT_TRUE(estimator.process(
+        make_imu(14000U), make_baro(14000U, 0.11F),
+        DistanceSensor{}, make_land(14000U, false),
+        14000U, attitude, position));
+    EXPECT_TRUE(position.z_valid);
+    EXPECT_FALSE(position.hagl_valid);
+    EXPECT_TRUE(position.valid);
+    EXPECT_LT(std::fabs(position.z_m - previous_z), 0.15F);
+}
+
+TEST(EkfEstimator, DoesNotInventHeightWhenBothSourcesAreUnavailable)
+{
+    EkfEstimator estimator{};
+    VehicleAttitude attitude{};
+    VehicleLocalPosition position{};
+
+    auto invalid_range = make_range(10000U, 2.1F, 100U, 2.0F);
+    ASSERT_TRUE(estimator.process(
+        make_imu(10000U), VehicleAirData{}, invalid_range,
+        VehicleLandDetected{}, 10000U, attitude, position));
+    EXPECT_TRUE(attitude.valid);
+    EXPECT_FALSE(position.z_valid);
+    EXPECT_FALSE(position.hagl_valid);
+    EXPECT_FALSE(position.valid);
+}
+
 TEST(EkfModule, SchedulesOnInputsAndPublishesFreshAndInvalidSnapshots)
 {
     HostMutex topic_data_mutex;
