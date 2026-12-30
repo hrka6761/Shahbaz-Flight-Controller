@@ -47,6 +47,8 @@ struct PeerTelemetryCapture final {
     std::array<std::uint32_t, 16U> peer_ids{};
     std::array<std::uint32_t, 16U> message_ids{};
     std::size_t count{0U};
+    std::size_t attempt_count{0U};
+    std::size_t fail_next_count{0U};
 };
 
 bool capture_peer_telemetry(
@@ -54,7 +56,15 @@ bool capture_peer_telemetry(
     const mavlink_message_t& message) noexcept
 {
     auto* capture = static_cast<PeerTelemetryCapture*>(context);
-    if (capture == nullptr || capture->count >= capture->peer_ids.size()) {
+    if (capture == nullptr) {
+        return false;
+    }
+    ++capture->attempt_count;
+    if (capture->fail_next_count > 0U) {
+        --capture->fail_next_count;
+        return false;
+    }
+    if (capture->count >= capture->peer_ids.size()) {
         return false;
     }
     capture->peer_ids[capture->count] = peer_id;
@@ -184,6 +194,46 @@ TEST(WifiLinkTopicBridge, ObserverCannotMaskOwnerAndRssiIsPeerScoped)
     EXPECT_EQ(observed.rssi_timestamp_sample, 0U);
     EXPECT_EQ(observed.signal_quality, msg::SignalQuality::Unknown);
     EXPECT_EQ(telemetry_capture.count, 6U);
+}
+
+TEST(WifiLinkTopicBridge, RetriesOnlyPeerTelemetryThatFailedToQueue)
+{
+    HostMutex topic_mutex;
+    HostMutex callback_mutex;
+    FlightTopics topics(topic_mutex, callback_mutex);
+    PeerTelemetryCapture capture{};
+    capture.fail_next_count = 1U;
+    app::WifiLinkTopicBridge bridge(topics, &capture_peer_telemetry, &capture);
+
+    msg::LinkStatus status{};
+    status.timestamp = 1000000U;
+    status.timestamp_sample = 1000000U;
+    status.rssi_timestamp_sample = 995000U;
+    status.rssi_dbm = -48;
+    status.signal_quality = msg::SignalQuality::Good;
+    status.active_client_id = 11U;
+    status.connected = true;
+    status.heartbeat_valid = true;
+    status.valid = true;
+
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 11U, status);
+    EXPECT_EQ(capture.attempt_count, 2U);
+    EXPECT_EQ(capture.count, 1U); // RSSI queued, quality enqueue failed.
+
+    status.timestamp = 1050000U;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 11U, status);
+    EXPECT_EQ(capture.attempt_count, 2U); // Retry interval has not elapsed.
+
+    status.timestamp = 1100000U;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 11U, status);
+    EXPECT_EQ(capture.attempt_count, 3U); // Retry quality only.
+    EXPECT_EQ(capture.count, 2U);
+    EXPECT_EQ(capture.message_ids[1U], MAVLINK_MSG_ID_NAMED_VALUE_INT);
+
+    status.timestamp = 1200000U;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 11U, status);
+    EXPECT_EQ(capture.attempt_count, 3U); // No duplicate successful frames.
+    EXPECT_EQ(capture.count, 2U);
 }
 
 TEST(WifiLinkTopicBridge, PublishesOnlyAuthenticatedAdapterInputs)

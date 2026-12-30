@@ -101,6 +101,8 @@ private:
         std::uint32_t peer_id{0U};
         std::uint64_t last_sample_us{0U};
         std::uint64_t last_attempt_us{0U};
+        bool quality_retry_pending{false};
+        bool rssi_retry_pending{false};
     };
 
     [[nodiscard]] PeerSignalState* find_peer_state(
@@ -162,34 +164,42 @@ private:
         const bool retry_due =
             status.timestamp < state->last_attempt_us ||
             status.timestamp - state->last_attempt_us >= kPeerTelemetryRetryIntervalUs;
-        if (!new_sample && !retry_due) {
+        const bool retry_quality = !new_sample &&
+            state->quality_retry_pending && retry_due;
+        const bool retry_rssi = !new_sample &&
+            state->rssi_retry_pending && retry_due;
+        if (!new_sample && !retry_quality && !retry_rssi) {
             return;
         }
 
-        state->last_attempt_us = status.timestamp;
-        bool encoded_any = false;
-        bool all_queued = true;
-
-        mavlink_message_t quality{};
-        if (modules::wifi_link::MavlinkTelemetryEncoder::wifi_quality(
-                status, status.timestamp, identity_, quality, freshness_)) {
-            encoded_any = true;
-            all_queued = peer_sender_(
-                peer_sender_context_, peer_id, quality) && all_queued;
-        }
-
-        mavlink_message_t rssi{};
-        if (modules::wifi_link::MavlinkTelemetryEncoder::wifi_rssi(
-                status, status.timestamp, identity_, rssi, freshness_)) {
-            encoded_any = true;
-            all_queued = peer_sender_(
-                peer_sender_context_, peer_id, rssi) && all_queued;
-        }
-
-        // Retry transient queue pressure on a bounded cadence. Invalid/stale
-        // samples are consumed but never exposed as live telemetry.
-        if (!encoded_any || all_queued) {
+        if (new_sample) {
             state->last_sample_us = status.rssi_timestamp_sample;
+            state->quality_retry_pending = false;
+            state->rssi_retry_pending = false;
+        }
+        state->last_attempt_us = status.timestamp;
+
+        if (new_sample || retry_quality) {
+            mavlink_message_t quality{};
+            if (modules::wifi_link::MavlinkTelemetryEncoder::wifi_quality(
+                    status, status.timestamp, identity_, quality, freshness_)) {
+                state->quality_retry_pending = !peer_sender_(
+                    peer_sender_context_, peer_id, quality);
+            } else {
+                // Invalid/unknown/stale quality is omitted until a new sample.
+                state->quality_retry_pending = false;
+            }
+        }
+
+        if (new_sample || retry_rssi) {
+            mavlink_message_t rssi{};
+            if (modules::wifi_link::MavlinkTelemetryEncoder::wifi_rssi(
+                    status, status.timestamp, identity_, rssi, freshness_)) {
+                state->rssi_retry_pending = !peer_sender_(
+                    peer_sender_context_, peer_id, rssi);
+            } else {
+                state->rssi_retry_pending = false;
+            }
         }
     }
 
