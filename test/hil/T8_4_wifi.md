@@ -15,11 +15,11 @@
 
 ## Host cross-library DTLS loopback prerequisite
 
-The Android CI is adding a real localhost handshake between the Bouncy Castle client and `ssl_server2` built from Espressif Mbed TLS commit `ffb280bb63c78bfec1e1ab55040671768c85c923`, the same Mbed TLS source revision pinned by ESP-IDF v5.4.4.
+The Android CI completed a real localhost handshake between the Bouncy Castle client and `ssl_server2` built from Espressif Mbed TLS commit `ffb280bb63c78bfec1e1ab55040671768c85c923`, the same Mbed TLS source revision pinned by ESP-IDF v5.4.4. The client also exchanged encrypted application data and verified the negotiated DTLS version and cipher suite.
 
 | ID | Scenario | Procedure | Expected result | Result |
 |---|---|---|---|---|
-| H-01 | DTLS 1.2 host loopback | Launch the pinned Mbed TLS UDP server on localhost with RFC 3526 group 14, cookie exchange and the approved PSK identity; connect using the Android Bouncy Castle client. Exchange one application datagram. | Handshake completes with exactly `TLS_DHE_PSK_WITH_AES_128_GCM_SHA256`, DTLS 1.2 and group 14; encrypted application data is received. This verifies cross-library host protocol compatibility only, not ESP32-S3 runtime or Android radio behavior. | pending CI run |
+| H-01 | DTLS 1.2 host loopback | Launch the pinned Mbed TLS UDP server on localhost with RFC 3526 group 14, cookie exchange and the approved PSK identity; connect using the Android Bouncy Castle client. Exchange one application datagram. | Handshake completes with exactly `TLS_DHE_PSK_WITH_AES_128_GCM_SHA256`, DTLS 1.2 and group 14; encrypted application data is received. This verifies cross-library host protocol compatibility only, not ESP32-S3 runtime or Android radio behavior. | **PASS** — Android CI run `52715313800`, client commit `c465953707c4c0f5e29fe7dd988d6ba204c61387` |
 
 ## Functional and security matrix
 
