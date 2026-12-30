@@ -13,6 +13,8 @@
 #include "EspPwmTimer.hpp"
 #include "EspRtos.hpp"
 #include "EspWorkQueueRunner.hpp"
+#include "DtlsServer.hpp"
+#include "WifiTelemetryWorkItem.hpp"
 #include "FlightTopics.hpp"
 #include "StatusLedWorkItem.hpp"
 #include "ControlAllocatorWorkItem.hpp"
@@ -27,6 +29,7 @@
 #include "shahbaz/modules/mc_att_control/AttitudeControlModule.hpp"
 #include "shahbaz/modules/mc_pos_control/PositionControlModule.hpp"
 #include "shahbaz/modules/mc_rate_control/RateControlModule.hpp"
+#include "shahbaz/modules/wifi_link/WifiLink.hpp"
 #include "SensorIngress.hpp"
 #include "SensorHealthWorkItem.hpp"
 #include "shahbaz/drivers/mpu6050/MPU6050.hpp"
@@ -55,6 +58,11 @@ public:
     [[nodiscard]] esp_err_t start() noexcept;
     void stop() noexcept;
     void report_runtime_metrics() noexcept;
+    /** Start SoftAP/DTLS only with credentials supplied by the secure provisioner. */
+    [[nodiscard]] esp_err_t start_wifi_transport(
+        const platform::WifiCredentialsView& credentials,
+        std::uint16_t udp_port = 14550U) noexcept;
+    [[nodiscard]] esp_err_t stop_wifi_transport() noexcept;
 
     [[nodiscard]] bool started() const noexcept { return started_; }
     [[nodiscard]] bool platform_ready() const noexcept { return platform_ready_; }
@@ -71,6 +79,15 @@ private:
     void stop_sensor_workers() noexcept;
     void stop_modules() noexcept;
     static void report_control_failure(void* context, bool failed, std::uint64_t now_us) noexcept;
+    static bool publish_wifi_manual_control(
+        void* context, const msg::ManualControlInput& input) noexcept;
+    static bool publish_wifi_vehicle_command(
+        void* context, const msg::VehicleCommand& command) noexcept;
+    static void publish_wifi_link_status(
+        void* context, std::uint32_t peer_id,
+        const msg::LinkStatus& status) noexcept;
+    static bool queue_wifi_telemetry(
+        void* context, const mavlink_message_t& message) noexcept;
     [[nodiscard]] esp_err_t load_parameters() noexcept;
     [[nodiscard]] bool stop_started_runners() noexcept;
 
@@ -86,6 +103,7 @@ private:
     esp32s3::EspMutex rate_queue_mutex_{};
     esp32s3::EspMutex flight_queue_mutex_{};
     esp32s3::EspMutex comms_queue_mutex_{};
+    esp32s3::EspMutex wifi_telemetry_mutex_{};
     esp32s3::EspMutex system_queue_mutex_{};
     esp32s3::EspIsrCriticalSection i2c_isr_critical_{};
 
@@ -115,6 +133,9 @@ private:
     esp32s3::EspPwmTimer pwm_timer_{};
     drivers::lights::StatusLeds status_leds_;
     FlightTopics topics_;
+    modules::wifi_link::WifiLink wifi_link_{};
+    esp32s3::DtlsServer dtls_server_;
+    WifiTelemetryWorkItem wifi_telemetry_work_item_;
     SensorIngress sensor_ingress_;
     middleware::parameters::ParameterRegistry<8U> parameter_registry_;
     middleware::parameters::ParamFloat manual_deadzone_parameter_{};

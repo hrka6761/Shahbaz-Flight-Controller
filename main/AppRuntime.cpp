@@ -43,6 +43,10 @@ AppRuntime::AppRuntime() noexcept
       hygrometer_driver_(i2c_bus_),
       status_leds_(gpio_),
       topics_(topic_data_mutex_, topic_callback_mutex_),
+      dtls_server_(wifi_link_),
+      wifi_telemetry_work_item_(
+          comms_queue_, &clock_now, nullptr, wifi_telemetry_mutex_, topics_,
+          &AppRuntime::queue_wifi_telemetry, this),
       sensor_ingress_(topics_),
       parameter_registry_(
           parameter_storage_, topics_.parameter_update, parameter_state_mutex_,
@@ -225,7 +229,8 @@ esp_err_t AppRuntime::start() noexcept
         !parameter_state_mutex_.valid() || !parameter_update_mutex_.valid() ||
         !i2c_queue_mutex_.valid() || !estimator_queue_mutex_.valid() ||
         !rate_queue_mutex_.valid() || !flight_queue_mutex_.valid() ||
-        !comms_queue_mutex_.valid() || !system_queue_mutex_.valid()) {
+        !comms_queue_mutex_.valid() || !system_queue_mutex_.valid() ||
+        !wifi_telemetry_mutex_.valid()) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -518,6 +523,12 @@ void AppRuntime::stop_sensor_workers() noexcept
 
 void AppRuntime::stop() noexcept
 {
+    const esp_err_t wifi_status = stop_wifi_transport();
+    if (wifi_status != ESP_OK) {
+        ESP_LOGE(kTag, "Wi-Fi/DTLS transport did not stop cleanly: %s",
+                 esp_err_to_name(wifi_status));
+        return;
+    }
     if (!started_ && started_runner_count_ == 0U) {
         return;
     }
@@ -533,6 +544,110 @@ void AppRuntime::stop() noexcept
     stop_sensor_workers();
     started_ = false;
     platform_ready_ = false;
+}
+
+
+esp_err_t AppRuntime::start_wifi_transport(
+    const platform::WifiCredentialsView& credentials,
+    const std::uint16_t udp_port) noexcept
+{
+    if (!started_ || !platform_ready_ || !comms_runner_.running() ||
+        !wifi_telemetry_mutex_.valid() || dtls_server_.running()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const esp32s3::DtlsServerCallbacks callbacks{
+        this,
+        &AppRuntime::publish_wifi_manual_control,
+        &AppRuntime::publish_wifi_vehicle_command,
+        &AppRuntime::publish_wifi_link_status
+    };
+    const esp_err_t server_status =
+        dtls_server_.start(credentials, callbacks, udp_port);
+    if (server_status != ESP_OK) {
+        return server_status;
+    }
+
+    const auto telemetry_status = wifi_telemetry_work_item_.start();
+    if (telemetry_status != middleware::work_queue::WorkQueueStatus::Ok) {
+        const esp_err_t stop_status = dtls_server_.stop();
+        if (stop_status != ESP_OK) {
+            ESP_LOGE(kTag, "DTLS rollback failed after telemetry startup error: %s",
+                     esp_err_to_name(stop_status));
+            return stop_status;
+        }
+        return ESP_FAIL;
+    }
+
+    ESP_LOGI(kTag, "Provisioned WPA2/DTLS transport started on UDP port %u",
+             static_cast<unsigned>(udp_port));
+    return ESP_OK;
+}
+
+esp_err_t AppRuntime::stop_wifi_transport() noexcept
+{
+    if (!wifi_telemetry_mutex_.valid()) {
+        return ESP_OK;
+    }
+    const auto telemetry_status = wifi_telemetry_work_item_.stop();
+    if (telemetry_status != middleware::work_queue::WorkQueueStatus::Ok) {
+        return ESP_FAIL;
+    }
+    return dtls_server_.stop();
+}
+
+bool AppRuntime::publish_wifi_manual_control(
+    void* context, const msg::ManualControlInput& input) noexcept
+{
+    auto* const runtime = static_cast<AppRuntime*>(context);
+    return runtime != nullptr &&
+        runtime->topics_.manual_control_input.publish(input) != 0U;
+}
+
+bool AppRuntime::publish_wifi_vehicle_command(
+    void* context, const msg::VehicleCommand& command) noexcept
+{
+    auto* const runtime = static_cast<AppRuntime*>(context);
+    return runtime != nullptr &&
+        runtime->topics_.vehicle_command.publish(command) != 0U;
+}
+
+void AppRuntime::publish_wifi_link_status(
+    void* context, const std::uint32_t peer_id,
+    const msg::LinkStatus& status) noexcept
+{
+    auto* const runtime = static_cast<AppRuntime*>(context);
+    if (runtime == nullptr) {
+        return;
+    }
+
+    // Only the explicit control owner may satisfy Commander/ManualControl link
+    // health. An observer heartbeat must not mask an expired owner heartbeat.
+    if (peer_id != 0U && status.active_client_id == peer_id) {
+        (void)runtime->topics_.link_status.publish(status);
+        return;
+    }
+
+    // If the previous owner was released, publish the lost-link transition.
+    // Ignore a non-owner observer while another control lease is still active.
+    if (status.active_client_id == 0U && !status.heartbeat_valid) {
+        msg::LinkStatus disconnected = status;
+        disconnected.connected = false;
+        disconnected.heartbeat_valid = false;
+        disconnected.active_client_id = 0U;
+        disconnected.rssi_dbm = 0;
+        disconnected.rssi_timestamp_sample = 0U;
+        disconnected.signal_quality = msg::SignalQuality::Unknown;
+        (void)runtime->topics_.link_status.publish(disconnected);
+    }
+}
+
+bool AppRuntime::queue_wifi_telemetry(
+    void* context, const mavlink_message_t& message) noexcept
+{
+    auto* const runtime = static_cast<AppRuntime*>(context);
+    return runtime != nullptr &&
+        runtime->dtls_server_.broadcast_telemetry(message);
 }
 
 } // namespace shahbaz::app

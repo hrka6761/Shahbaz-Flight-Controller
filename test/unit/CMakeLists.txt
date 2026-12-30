@@ -307,6 +307,20 @@ target_include_directories(shahbaz_main_app_work_items_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/flight_mode_manager/tasks/include"
     "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
+shahbaz_add_unit_test(shahbaz_wifi_telemetry_work_item_test
+    SOURCES wifi_telemetry_work_item_test.cpp
+    LIBRARIES Threads::Threads)
+target_include_directories(shahbaz_wifi_telemetry_work_item_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../main"
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/work_queue/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")
+target_include_directories(shahbaz_wifi_telemetry_work_item_test SYSTEM PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../third_party/mavlink")
+
 shahbaz_add_unit_test(shahbaz_manual_control_test
     SOURCES manual_control_test.cpp)
 target_include_directories(shahbaz_manual_control_test PRIVATE
