@@ -129,7 +129,7 @@ public:
         }
     }
 
-    [[nodiscard]] RateControlTimingSnapshot snapshot() noexcept
+    [[nodiscard]] RateControlTimingSnapshot snapshot() const noexcept
     {
         platform::IsrCriticalGuard guard(critical_section_);
         RateControlTimingSnapshot result{};
