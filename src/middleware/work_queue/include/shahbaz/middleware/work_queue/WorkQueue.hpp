@@ -59,8 +59,8 @@ private:
     bool queued_{false};
     bool running_{false};
     bool cancel_after_run_{false};
-    // ISR producer path; accessed atomically without WorkQueue::mutex_.
-    std::atomic<bool> isr_pending_{false};
+    // ISR producer path; protected by the owning WorkQueue ISR critical section.
+    bool isr_pending_{false};
 };
 
 /**
@@ -76,16 +76,12 @@ class WorkQueue final {
 public:
     static constexpr std::size_t kCapacity = 32U;
     static constexpr std::size_t kIsrCapacity = 8U;
-    static_assert(std::atomic<WorkItem*>::is_always_lock_free,
-                  "ISR queue requires lock-free pointer atomics on the target");
-    static_assert(std::atomic<bool>::is_always_lock_free,
-                  "ISR queue requires lock-free boolean atomics on the target");
 
-    explicit WorkQueue(platform::Mutex& mutex) noexcept : mutex_(mutex)
+    explicit WorkQueue(
+        platform::Mutex& mutex,
+        platform::IsrCriticalSection* isr_critical_section = nullptr) noexcept
+        : mutex_(mutex), isr_critical_section_(isr_critical_section)
     {
-        for (auto& slot : isr_items_) {
-            slot.store(nullptr, std::memory_order_relaxed);
-        }
     }
 
     /** @brief Enqueue a one-shot item at an absolute monotonic deadline. */
@@ -103,7 +99,10 @@ public:
             return WorkQueueStatus::InvalidArgument;
         }
         wakeup_ = &wakeup;
-        isr_wakeup_.store(&wakeup, std::memory_order_release);
+        if (isr_critical_section_ != nullptr) {
+            platform::IsrCriticalGuard isr_guard(*isr_critical_section_);
+            isr_wakeup_ = &wakeup;
+        }
         return WorkQueueStatus::Ok;
     }
 
@@ -112,41 +111,50 @@ public:
     {
         platform::LockGuard guard(mutex_);
         if (wakeup_ == &wakeup) {
-            isr_wakeup_.store(nullptr, std::memory_order_release);
+            if (isr_critical_section_ != nullptr) {
+                platform::IsrCriticalGuard isr_guard(*isr_critical_section_);
+                isr_wakeup_ = nullptr;
+            }
             wakeup_ = nullptr;
         }
     }
 
-    /** @brief Lock-free bounded enqueue for an ISR; repeated pending events coalesce. */
+    /** @brief Bounded ISR enqueue under the platform interrupt-safe critical section. */
     [[nodiscard]] WorkQueueStatus schedule_from_isr(WorkItem& item) noexcept
     {
         if (&item.queue_ != this) {
             return WorkQueueStatus::InvalidArgument;
         }
-        platform::TaskNotify* const wakeup = isr_wakeup_.load(std::memory_order_acquire);
-        if (wakeup == nullptr) {
+        if (isr_critical_section_ == nullptr) {
             return WorkQueueStatus::WakeFailed;
         }
 
-        bool expected_pending = false;
-        if (!item.isr_pending_.compare_exchange_strong(
-                expected_pending, true, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        platform::TaskNotify* wakeup = nullptr;
+        bool inserted = false;
+        isr_critical_section_->enter_from_isr();
+        wakeup = isr_wakeup_;
+        if (wakeup == nullptr) {
+            isr_critical_section_->exit_from_isr();
+            return WorkQueueStatus::WakeFailed;
+        }
+        if (item.isr_pending_) {
+            isr_critical_section_->exit_from_isr();
             return WorkQueueStatus::Ok;
         }
 
-        bool inserted = false;
-        for (auto& slot : isr_items_) {
-            WorkItem* expected_item = nullptr;
-            if (slot.compare_exchange_strong(
-                    expected_item, &item, std::memory_order_release, std::memory_order_relaxed)) {
+        for (WorkItem*& slot : isr_items_) {
+            if (slot == nullptr) {
+                slot = &item;
+                item.isr_pending_ = true;
                 inserted = true;
                 break;
             }
         }
         if (!inserted) {
-            item.isr_pending_.store(false, std::memory_order_release);
+            isr_critical_section_->exit_from_isr();
             return WorkQueueStatus::Full;
         }
+        isr_critical_section_->exit_from_isr();
 
         return wakeup->notify_from_isr() == platform::RtosStatus::Ok
             ? WorkQueueStatus::Ok
@@ -169,12 +177,14 @@ public:
             }
         }
 
-        for (auto& slot : isr_items_) {
-            WorkItem* expected_item = &item;
-            if (slot.compare_exchange_strong(
-                    expected_item, nullptr, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                item.isr_pending_.store(false, std::memory_order_release);
-                found = true;
+        if (isr_critical_section_ != nullptr) {
+            platform::IsrCriticalGuard isr_guard(*isr_critical_section_);
+            for (WorkItem*& slot : isr_items_) {
+                if (slot == &item) {
+                    slot = nullptr;
+                    item.isr_pending_ = false;
+                    found = true;
+                }
             }
         }
 
@@ -200,23 +210,27 @@ public:
                 return false;
             }
 
-            for (auto& slot : isr_items_) {
-                WorkItem* pending = slot.exchange(nullptr, std::memory_order_acq_rel);
-                if (pending == nullptr) {
-                    continue;
-                }
-                pending->isr_pending_.store(false, std::memory_order_release);
-                selected = pending;
-                // An ISR wake must supersede a queued periodic fallback of the same item.
-                for (std::size_t i = 0U; i < kCapacity; ++i) {
-                    if (items_[i] == selected) {
-                        items_[i] = nullptr;
-                        due_[i] = 0U;
-                        selected->queued_ = false;
-                        break;
+            if (isr_critical_section_ != nullptr) {
+                platform::IsrCriticalGuard isr_guard(*isr_critical_section_);
+                for (WorkItem*& slot : isr_items_) {
+                    WorkItem* const pending = slot;
+                    if (pending == nullptr) {
+                        continue;
                     }
+                    slot = nullptr;
+                    pending->isr_pending_ = false;
+                    selected = pending;
+                    // An ISR wake supersedes a queued periodic fallback of the same item.
+                    for (std::size_t i = 0U; i < kCapacity; ++i) {
+                        if (items_[i] == selected) {
+                            items_[i] = nullptr;
+                            due_[i] = 0U;
+                            selected->queued_ = false;
+                            break;
+                        }
+                    }
+                    break;
                 }
-                break;
             }
 
             std::size_t best = kCapacity;
@@ -402,11 +416,14 @@ private:
     }
 
     platform::Mutex& mutex_;
+    platform::IsrCriticalSection* isr_critical_section_{nullptr};
     std::array<WorkItem*, kCapacity> items_{};
     std::array<platform::hrt_abstime, kCapacity> due_{};
     platform::TaskNotify* wakeup_{nullptr};
-    std::atomic<platform::TaskNotify*> isr_wakeup_{nullptr};
-    std::array<std::atomic<WorkItem*>, kIsrCapacity> isr_items_{};
+    // Access to the ISR-only queue and its wakeup pointer is serialized by
+    // isr_critical_section_; no lock-free pointer atomics are assumed.
+    platform::TaskNotify* isr_wakeup_{nullptr};
+    std::array<WorkItem*, kIsrCapacity> isr_items_{};
     bool consumer_active_{false};
 };
 
