@@ -73,10 +73,18 @@ DtlsServer::~DtlsServer()
         while (running()) {
             vTaskDelay(pdMS_TO_TICKS(10U));
         }
-        if (stopped_semaphore_ != nullptr) {
-            vSemaphoreDelete(stopped_semaphore_);
-            stopped_semaphore_ = nullptr;
-        }
+    }
+    if (stopped_semaphore_ != nullptr) {
+        vSemaphoreDelete(stopped_semaphore_);
+        stopped_semaphore_ = nullptr;
+    }
+    if (network_event_queue_ != nullptr) {
+        vQueueDelete(network_event_queue_);
+        network_event_queue_ = nullptr;
+    }
+    if (telemetry_queue_ != nullptr) {
+        vQueueDelete(telemetry_queue_);
+        telemetry_queue_ = nullptr;
     }
 }
 
@@ -96,8 +104,16 @@ esp_err_t DtlsServer::start(
     stop_requested_.store(false, std::memory_order_release);
     copy_credentials(credentials);
 
-    network_event_queue_ = xQueueCreate(8U, sizeof(NetworkEvent));
-    telemetry_queue_ = xQueueCreate(16U, sizeof(TelemetryCommand));
+    if (network_event_queue_ == nullptr) {
+        network_event_queue_ = xQueueCreate(8U, sizeof(NetworkEvent));
+    } else {
+        (void)xQueueReset(network_event_queue_);
+    }
+    if (telemetry_queue_ == nullptr) {
+        telemetry_queue_ = xQueueCreate(16U, sizeof(TelemetryCommand));
+    } else {
+        (void)xQueueReset(telemetry_queue_);
+    }
     stopped_semaphore_ = xSemaphoreCreateBinary();
     if (network_event_queue_ == nullptr || telemetry_queue_ == nullptr ||
         stopped_semaphore_ == nullptr) {
@@ -147,6 +163,10 @@ esp_err_t DtlsServer::start(
 
 esp_err_t DtlsServer::stop() noexcept
 {
+    if (task_handle_ != nullptr &&
+        xTaskGetCurrentTaskHandle() == task_handle_) {
+        return ESP_ERR_INVALID_STATE;
+    }
     if (!running()) {
         if (stopped_semaphore_ != nullptr) {
             (void)xSemaphoreTake(stopped_semaphore_, 0U);
@@ -163,6 +183,9 @@ esp_err_t DtlsServer::stop() noexcept
     if (stopped_semaphore_ == nullptr ||
         xSemaphoreTake(stopped_semaphore_, pdMS_TO_TICKS(7000U)) != pdTRUE) {
         return ESP_ERR_TIMEOUT;
+    }
+    while (running()) {
+        taskYIELD();
     }
 
     vSemaphoreDelete(stopped_semaphore_);
@@ -418,14 +441,6 @@ void DtlsServer::cleanup_network() noexcept
         esp_netif_destroy_default_wifi(ap_netif_);
         ap_netif_ = nullptr;
     }
-    if (network_event_queue_ != nullptr) {
-        vQueueDelete(network_event_queue_);
-        network_event_queue_ = nullptr;
-    }
-    if (telemetry_queue_ != nullptr) {
-        vQueueDelete(telemetry_queue_);
-        telemetry_queue_ = nullptr;
-    }
     secure_zero(stations_.data(), sizeof(stations_));
 }
 
@@ -563,6 +578,7 @@ int DtlsServer::bio_receive(
     }
 
     std::memcpy(bytes, datagram.bytes.data(), datagram.length);
+    peer->last_datagram_received_at_us = datagram.received_at_us;
     const int received = static_cast<int>(datagram.length);
     datagram = Datagram{};
     peer->rx_head = (peer->rx_head + 1U) % kRxDatagramQueueDepth;
@@ -710,17 +726,25 @@ bool DtlsServer::begin_peer(
 
 bool DtlsServer::enqueue_rx(
     Peer& peer, const std::uint8_t* bytes,
-    const std::size_t length) noexcept
+    const std::size_t length,
+    const std::uint64_t received_at_us) noexcept
 {
     if (bytes == nullptr || length == 0U ||
-        length > kMaxUdpDatagramBytes ||
-        peer.rx_count >= kRxDatagramQueueDepth) {
+        length > kMaxUdpDatagramBytes || received_at_us == 0U) {
+        return false;
+    }
+    if (peer.rx_count >= kRxDatagramQueueDepth) {
+        ++peer.rx_queue_drops;
+        ESP_LOGW(kTag, "DTLS RX queue overflow: peer=%lu drops=%lu",
+                 static_cast<unsigned long>(peer.session_id),
+                 static_cast<unsigned long>(peer.rx_queue_drops));
         return false;
     }
     const std::size_t index =
         (peer.rx_head + peer.rx_count) % kRxDatagramQueueDepth;
     Datagram& datagram = peer.rx_queue[index];
     std::memcpy(datagram.bytes.data(), bytes, length);
+    datagram.received_at_us = received_at_us;
     datagram.length = static_cast<std::uint16_t>(length);
     ++peer.rx_count;
     return true;
@@ -731,8 +755,14 @@ bool DtlsServer::enqueue_tx(
     const mavlink_message_t& message) noexcept
 {
     Peer* peer = find_peer(peer_id);
-    if (peer == nullptr || !peer->authenticated ||
-        peer->tx_count >= kTxDatagramQueueDepth) {
+    if (peer == nullptr || !peer->authenticated) {
+        return false;
+    }
+    if (peer->tx_count >= kTxDatagramQueueDepth) {
+        ++peer->tx_queue_drops;
+        ESP_LOGW(kTag, "DTLS TX queue overflow: peer=%lu drops=%lu",
+                 static_cast<unsigned long>(peer->session_id),
+                 static_cast<unsigned long>(peer->tx_queue_drops));
         return false;
     }
 
@@ -846,6 +876,7 @@ void DtlsServer::drain_rx_queue(Peer& peer) noexcept
 {
     for (auto& datagram : peer.rx_queue) {
         secure_zero(datagram.bytes.data(), datagram.bytes.size());
+        datagram.received_at_us = 0U;
         datagram.length = 0U;
     }
     peer.rx_head = 0U;
@@ -912,6 +943,18 @@ void DtlsServer::process_network_events() noexcept
                 }
             }
             if (station != nullptr) {
+                if (station->has_ip &&
+                    station->ipv4_be != event.ipv4_be) {
+                    const std::uint64_t now_us =
+                        shahbaz::platform::hrt_absolute_time();
+                    for (auto& peer : peers_) {
+                        if (peer.used &&
+                            same_mac(peer.station_mac.data(),
+                                     event.mac.data())) {
+                            close_peer(peer, now_us);
+                        }
+                    }
+                }
                 station->mac = event.mac;
                 station->ipv4_be = event.ipv4_be;
                 station->connected = true;
@@ -981,13 +1024,11 @@ void DtlsServer::receive_udp_datagrams() noexcept
                 continue;
             }
         }
-        if (!enqueue_rx(*peer, buffer.data(),
-                        static_cast<std::size_t>(received))) {
-            ESP_LOGW(kTag, "DTLS peer RX queue full; datagram dropped");
-        } else {
-            peer->last_activity_us =
-                shahbaz::platform::hrt_absolute_time();
-        }
+        const std::uint64_t received_at_us =
+            shahbaz::platform::hrt_absolute_time();
+        (void)enqueue_rx(*peer, buffer.data(),
+                         static_cast<std::size_t>(received),
+                         received_at_us);
     }
 }
 
@@ -1013,8 +1054,7 @@ void DtlsServer::process_telemetry_commands() noexcept
     }
 }
 
-void DtlsServer::flush_peer_tx(
-    Peer& peer, const std::uint64_t now_us) noexcept
+void DtlsServer::flush_peer_tx(Peer& peer) noexcept
 {
     if (!peer.authenticated || peer.tx_count == 0U) {
         return;
@@ -1027,11 +1067,10 @@ void DtlsServer::flush_peer_tx(
         datagram.length = 0U;
         peer.tx_head = (peer.tx_head + 1U) % kTxDatagramQueueDepth;
         --peer.tx_count;
-        peer.last_activity_us = now_us;
     } else if (!is_retryable_ssl_error(result)) {
         ESP_LOGW(kTag, "DTLS write failed; closing peer -0x%x",
                  static_cast<unsigned>(-result));
-        close_peer(peer, now_us);
+        close_peer(peer, shahbaz::platform::hrt_absolute_time());
     }
 }
 
@@ -1048,9 +1087,11 @@ void DtlsServer::process_peer(
         }
         const int result = mbedtls_ssl_handshake(&peer.ssl);
         if (result == MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED) {
-            if (!reset_peer_handshake(peer)) {
-                close_peer(peer, now_us);
-            }
+            // Cookie verification is stateless: release the temporary SSL
+            // context after sending HelloVerifyRequest. The retried
+            // ClientHello will be checked against the shared cookie context
+            // before a persistent DTLS peer slot is retained.
+            close_peer(peer, now_us);
             return;
         }
         if (is_retryable_ssl_error(result)) {
@@ -1079,13 +1120,17 @@ void DtlsServer::process_peer(
             if (received > 0) {
                 const std::int8_t rssi = peer.rssi_dbm;
                 const bool rssi_valid = peer.rssi_valid;
+                const std::uint64_t received_at_us =
+                    peer.last_datagram_received_at_us != 0U &&
+                    peer.last_datagram_received_at_us <= now_us
+                        ? peer.last_datagram_received_at_us : now_us;
                 const shahbaz::modules::wifi_link::DtlsPeerSession token{
                     peer.session_id};
-                (void)wifi_link_.receive(
-                    token, rssi, rssi_valid, plaintext.data(),
-                    static_cast<std::size_t>(received), now_us,
-                    wifi_callbacks_);
-                peer.last_activity_us = now_us;
+                (void)wifi_link_.receive_with_rssi_sample(
+                    token, rssi, rssi_valid, peer.last_rssi_sample_us,
+                    plaintext.data(), static_cast<std::size_t>(received),
+                    received_at_us, wifi_callbacks_);
+                peer.last_activity_us = received_at_us;
                 secure_zero(plaintext.data(), plaintext.size());
                 continue;
             }
@@ -1113,7 +1158,7 @@ void DtlsServer::process_peer(
             close_peer(peer, now_us);
             return;
         }
-        flush_peer_tx(peer, now_us);
+        flush_peer_tx(peer);
     }
 }
 

@@ -41,13 +41,13 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 `TLS_DHE_PSK_WITH_AES_128_GCM_SHA256`
 
-این انتخاب باید در Build واقعی ESP-IDF v5.4.4 و کلاینت Android به‌صورت صریح محدود و مذاکره‌شدن همان suite در تست interoperability اثبات شود. در صورت ناسازگاری، suite جایگزین فقط با مستندات رسمی هر دو کتابخانه، تحلیل امنیتی و تست بین‌پلتفرمی پذیرفته می‌شود؛ مذاکره به cipher ناشناخته یا ناامن مجاز نیست.
+در backend ESP32 این suite به‌صورت صریح محدود شده است. DHE از گروه ثابت RFC 3526 / MODP Group 14 با اندازه 2048 بیت استفاده می‌کند؛ کلاینت Android باید دقیقاً همین suite و گروه را پشتیبانی کند. Build واقعی و مذاکرهٔ suite در تست بین‌پلتفرمی هنوز باید اثبات شود. در صورت ناسازگاری، suite جایگزین فقط با مستندات رسمی هر دو کتابخانه، تحلیل امنیتی و تست بین‌پلتفرمی پذیرفته می‌شود؛ مذاکره به cipher ناشناخته یا ناامن مجاز نیست.
 
 در ESP-IDF v5.4.4، گزینه‌های DTLS و PSK به‌صورت پیش‌فرض فعال نیستند. تنظیمات Mbed TLS باید صریح باشند و حداقل این قابلیت‌ها را پوشش دهند: DTLS 1.2، PSK modes، DHE-PSK، DHM و AES-GCM. پشتیبانی cookie/HelloVerify برای کاهش DoS، timeout/retransmission و anti-replay باید بر اساس API همان نسخه پیاده‌سازی و آزموده شود.
 
 ### 3. اعتبارنامه
 
-همان رمز WPA2 SoftAP برای PSK در DTLS استفاده می‌شود؛ رمز دوم از کاربر درخواست نمی‌شود. رمز باید ASCII و دارای entropy بالا باشد؛ رمز کوتاه یا انسانیِ قابل حدس، اعتبارنامهٔ مناسبی برای PSK نیست. مخزن Android باید همان رشته‌ای را که برای اتصال Wi-Fi استفاده می‌کند به کلاینت DTLS بدهد و آن را در حد امکان با Android Keystore محافظت کند. شناسهٔ دستگاه به‌عنوان PSK identity استفاده می‌شود، نه به‌عنوان secret.
+همان رمز WPA2 SoftAP برای PSK در DTLS استفاده می‌شود؛ رمز دوم از کاربر درخواست نمی‌شود. رمز باید ASCII قابل‌چاپ، با طول ۳۲ تا ۶۳ نویسه و entropy بالا باشد؛ طول به‌تنهایی entropy را ثابت نمی‌کند و provisioner باید آن را از CSPRNG تولید کند. backend فعلی این محدوده و charset را رد/قبول می‌کند، اما هنوز provisioner امن و storage/rotation آن به composition root متصل نشده است. مخزن Android باید همان رشته‌ای را که برای اتصال Wi-Fi استفاده می‌کند به کلاینت DTLS بدهد و آن را در حد امکان با Android Keystore محافظت کند. PSK identity در قرارداد backend فعلی به‌شکل `shahbaz:<device_id>` ساخته می‌شود؛ شناسهٔ دستگاه secret نیست و نباید به‌جای PSK استفاده شود.
 
 هیچ handshake سفارشی، nonce transcript، PBKDF/HKDF اختصاصی، HMAC packet tag یا الگوریتم رمزنگاری دست‌ساز در `wifi_link` ساخته نمی‌شود. الگوریتم‌ها و مدیریت کلید را کتابخانهٔ استاندارد DTLS انجام می‌دهد.
 
@@ -80,12 +80,12 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 ### T8.4 — SoftAP، UDP و DTLS واقعی
 
-کلاس `DtlsPeerSession` در T7.1 فقط handle امن در مرز API را تعریف می‌کند؛ `DtlsServer` تولیدی هنوز در T8.4 ساخته نشده است. component `wifi_link` اکنون در ESP-IDF v5.4.4 build graph قرار دارد و `WifiLink.cpp` همراه encoderهای MAVLink کامپایل و به‌صورت `libwifi_link.a` لینک می‌شود؛ compile-time probe فقط سازگاری header/toolchain و اندازهٔ ثابت هسته را بررسی می‌کند. این probe در runtime فراخوانی نمی‌شود و اثبات اجرای Wi-Fi، SoftAP یا DTLS نیست.
+کلاس `DtlsPeerSession` در T7.1 handle امن مرز API را تعریف می‌کند. backend اولیهٔ `DtlsServer` در `platform/esp32s3/` روی شاخهٔ T8.4 افزوده شده است؛ این کد SoftAP WPA2، UDP endpoint routing، contextهای مستقل DTLS، cookie/anti-replay، suite و DHE group pinning و تحویل plaintext احرازشده را پیاده می‌کند. کد هنوز در CI build/Host tests تأیید نشده و در `app_main` فعال نیست؛ provisioner و composition root نیز باید جداگانه متصل شوند. کامپایل به‌تنهایی اثبات runtime یا امنیت عملی نیست.
 
-- پیاده‌سازی SoftAP رمزدار، UDP peer management و DTLS 1.2 server در `platform/esp32s3/`.
+- پیاده‌سازی SoftAP رمزدار، UDP peer management و DTLS 1.2 server در `platform/esp32s3/`؛ backend فعلی از یک socket مشترک و queue/context ثابت و مستقل برای هر endpoint استفاده می‌کند.
 - ارائهٔ یک secure peer transport به `wifi_link`؛ جزئیات socket/DTLS در ماژول policy قرار نمی‌گیرد.
-- فعال‌سازی پیکربندی Mbed TLS مورد نیاز در ESP-IDF v5.4.4.
-- تست‌های handshake، PSK اشتباه، datagram دست‌کاری‌شده، replay، packet loss، timeout، دو peer و اندازه‌گیری CPU/RAM/latency.
+- فعال‌سازی پیکربندی Mbed TLS مورد نیاز در ESP-IDF v5.4.4؛ DTLS 1.2، PSK، DHE-PSK، DHM، AES-GCM و TLS server role به‌صورت explicit در `sdkconfig.defaults` تنظیم شده‌اند.
+- تست‌های handshake، PSK اشتباه، datagram دست‌کاری‌شده، replay، packet loss، timeout، دو peer و اندازه‌گیری CPU/RAM/latency؛ فرم تفصیلی در `test/hil/T8_4_wifi.md` ثبت شده است و هنوز pending است.
 - interoperability با Android client باید قبل از اعلام تکمیل T8.4 اثبات شود.
 
 ### کلاینت Android

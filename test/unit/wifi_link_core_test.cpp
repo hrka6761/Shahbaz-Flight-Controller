@@ -461,6 +461,36 @@ TEST(WifiLink, ExpiresRssiMeasurementIndependentlyFromHeartbeat)
 }
 
 
+TEST(WifiLink, ReceiveTrafficDoesNotRefreshSampledRssiTimestamp)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+    const auto session = make_dtls_peer(10U);
+    const WireFrame heartbeat = make_heartbeat();
+
+    auto result = link.receive_with_rssi_sample(
+        session, -55, true, 1000000U,
+        heartbeat.bytes.data(), heartbeat.length, 1000000U, callbacks);
+    EXPECT_EQ(result.status, WifiLinkReceiveStatus::Accepted);
+
+    result = link.receive_with_rssi_sample(
+        session, -55, true, 1000000U,
+        heartbeat.bytes.data(), heartbeat.length, 1200000U, callbacks);
+    EXPECT_EQ(result.status, WifiLinkReceiveStatus::Accepted);
+
+    auto status = link.link_status(10U, 1200000U);
+    EXPECT_EQ(status.rssi_timestamp_sample, 1000000U);
+    EXPECT_EQ(status.rssi_dbm, -55);
+    EXPECT_NE(status.signal_quality, shahbaz::msg::SignalQuality::Unknown);
+
+    link.tick(1250001U, callbacks);
+    status = link.link_status(10U, 1250001U);
+    EXPECT_EQ(status.rssi_timestamp_sample, 1000000U);
+    EXPECT_EQ(status.signal_quality, shahbaz::msg::SignalQuality::Unknown);
+    EXPECT_EQ(status.rssi_dbm, 0);
+}
+
 TEST(WifiLink, SendsPeerSpecificRssiOnlyToItsOwningStation)
 {
     auto link = make_link();

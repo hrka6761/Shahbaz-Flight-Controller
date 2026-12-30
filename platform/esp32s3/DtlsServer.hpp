@@ -84,9 +84,13 @@ private:
     static constexpr std::size_t kMaxStations = 2U;
     static constexpr std::size_t kRxDatagramQueueDepth = 4U;
     static constexpr std::size_t kTxDatagramQueueDepth = 8U;
+    // Allow DTLS record overhead (record header, explicit GCM nonce and tag)
+    // while preserving WifiLink's independent plaintext datagram bound.
     static constexpr std::size_t kMaxUdpDatagramBytes =
-        shahbaz::modules::wifi_link::kMaxWifiDatagramBytes;
+        shahbaz::modules::wifi_link::kMaxWifiDatagramBytes + 64U;
     static constexpr std::uint16_t kPathMtuBytes = 1200U;
+    static_assert(kMaxUdpDatagramBytes <= kPathMtuBytes,
+                  "DTLS UDP receive bound must fit the configured path MTU");
     static constexpr std::uint64_t kHandshakeTimeoutUs = 10000000ULL;
     static constexpr std::uint64_t kPeerIdleTimeoutUs = 30000000ULL;
     static constexpr std::uint32_t kTaskStackBytes = 12288U;
@@ -113,6 +117,7 @@ private:
 
     struct Datagram final {
         std::array<std::uint8_t, kMaxUdpDatagramBytes> bytes{};
+        std::uint64_t received_at_us{0U};
         std::uint16_t length{0U};
     };
 
@@ -140,7 +145,10 @@ private:
         std::uint32_t session_id{0U};
         std::uint64_t created_at_us{0U};
         std::uint64_t last_activity_us{0U};
+        std::uint64_t last_datagram_received_at_us{0U};
         std::uint64_t last_rssi_sample_us{0U};
+        std::uint32_t rx_queue_drops{0U};
+        std::uint32_t tx_queue_drops{0U};
         std::int8_t rssi_dbm{0};
         DtlsServer* owner{nullptr};
         DtlsTimer timer{};
@@ -203,14 +211,15 @@ private:
     void process_telemetry_commands() noexcept;
     void process_peers(std::uint64_t now_us) noexcept;
     void process_peer(Peer& peer, std::uint64_t now_us) noexcept;
-    void flush_peer_tx(Peer& peer, std::uint64_t now_us) noexcept;
+    void flush_peer_tx(Peer& peer) noexcept;
 
     [[nodiscard]] bool begin_peer(
         Peer& peer, const sockaddr_in& endpoint,
         const Station& station, std::uint64_t now_us) noexcept;
     [[nodiscard]] bool reset_peer_handshake(Peer& peer) noexcept;
     [[nodiscard]] bool enqueue_rx(
-        Peer& peer, const std::uint8_t* bytes, std::size_t length) noexcept;
+        Peer& peer, const std::uint8_t* bytes, std::size_t length,
+        std::uint64_t received_at_us) noexcept;
     [[nodiscard]] bool enqueue_tx(
         std::uint32_t peer_id, const mavlink_message_t& message) noexcept;
     [[nodiscard]] Peer* find_peer(
