@@ -131,6 +131,28 @@ TEST(CommanderFailsafe, BarometerFailureUsesDescentSetpointUntilTofIsUsable)
     EXPECT_FLOAT_EQ(output.vertical_speed_setpoint, 0.3F);
 }
 
+TEST(CommanderFailsafe, SimultaneousBarometerAndTofLossIsUndefinedAndDoesNotDescend)
+{
+    Commander commander;
+    ASSERT_TRUE(commander.arm(healthy_result(), 10U));
+
+    FailsafeInput input{};
+    input.now = 20U;
+    input.imu_valid = true;
+    input.baro_valid = false;
+    input.tof_valid = false;
+    commander.tick(input);
+
+    EXPECT_EQ(commander.failsafe_state(), FailsafeState::CriticalUndefined);
+    EXPECT_EQ(
+        commander.failsafe_output().reason,
+        FailsafeReason::BarometerAndTofFailure);
+    EXPECT_TRUE(commander.status().failsafe);
+    EXPECT_TRUE(commander.armed().armed);
+    EXPECT_EQ(commander.status().nav_state, msg::NavState::Manual);
+    EXPECT_FALSE(commander.failsafe_output().tof_used);
+}
+
 TEST(CommanderFailsafe, ImuFailureDoesNotAssumeImmediateMotorCut)
 {
     Commander commander;
