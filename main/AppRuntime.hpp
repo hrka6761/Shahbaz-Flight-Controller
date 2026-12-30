@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 
 #include "EspGpio.hpp"
 #include "EspI2cBus.hpp"

@@ -9,6 +9,7 @@
 #include "gtest/gtest.h"
 #include "FlightTopics.hpp"
 #include "WifiTelemetryWorkItem.hpp"
+"WifiLinkTopicBridge.hpp"
 #include "fake_platform.hpp"
 
 namespace {
