@@ -21,6 +21,7 @@ struct PositionControlModuleConfig final {
     std::uint64_t maximum_land_age_us{250000U};
     std::uint64_t maximum_arm_mode_age_us{250000U};
     std::uint64_t maximum_allocator_age_us{50000U};
+    std::uint64_t maximum_failsafe_flags_age_us{50000U};
     std::uint64_t maximum_control_dt_us{50000U};
     std::uint64_t update_interval_us{10000U};
     float nominal_dt_s{0.01F};
@@ -32,6 +33,7 @@ struct PositionControlModuleConfig final {
         return controller.valid() && takeoff.valid() &&
             maximum_trajectory_age_us > 0U && maximum_land_age_us > 0U &&
             maximum_arm_mode_age_us > 0U && maximum_allocator_age_us > 0U &&
+            maximum_failsafe_flags_age_us > 0U &&
             maximum_control_dt_us > 0U && update_interval_us > 0U &&
             std::isfinite(nominal_dt_s) && nominal_dt_s > 0.0F &&
             std::isfinite(takeoff_speed_threshold_m_s) &&
@@ -55,6 +57,7 @@ public:
         middleware::uorb::Topic<msg::VehicleLandDetected>& land_topic,
         middleware::uorb::Topic<msg::VehicleControlMode>& mode_topic,
         middleware::uorb::Topic<msg::ControlAllocatorStatus>& allocation_topic,
+        middleware::uorb::Topic<msg::FailsafeFlags>& failsafe_flags_topic,
         middleware::uorb::Topic<msg::VehicleAttitudeSetpoint>& attitude_output,
         middleware::uorb::Topic<msg::VehicleThrustSetpoint>& thrust_output,
         const PositionControlModuleConfig& config = {}) noexcept
@@ -66,12 +69,14 @@ public:
           land_subscription_(land_topic),
           mode_subscription_(mode_topic),
           allocation_subscription_(allocation_topic),
+          failsafe_flags_subscription_(failsafe_flags_topic),
           position_callback_(position_topic, *this),
           trajectory_callback_(trajectory_topic, *this),
           armed_callback_(armed_topic, *this),
           land_callback_(land_topic, *this),
           mode_callback_(mode_topic, *this),
           allocation_callback_(allocation_topic, *this),
+          failsafe_flags_callback_(failsafe_flags_topic, *this),
           attitude_output_(attitude_output), thrust_output_(thrust_output),
           config_(config), controller_(config.controller), takeoff_(config.takeoff)
     {
@@ -94,7 +99,65 @@ public:
             armed_callback_.status() == middleware::uorb::TopicStatus::Ok &&
             land_callback_.status() == middleware::uorb::TopicStatus::Ok &&
             mode_callback_.status() == middleware::uorb::TopicStatus::Ok &&
-            allocation_callback_.status() == middleware::uorb::TopicStatus::Ok;
+            allocation_callback_.status() == middleware::uorb::TopicStatus::Ok &&
+            failsafe_flags_callback_.status() == middleware::uorb::TopicStatus::Ok;
+    }
+
+    /**
+     * @brief Apply Commander-owned FailsafeFlags to the vertical control demand.
+     *
+     * A barometer failure commands the documented NED-down descent setpoint
+     * only while ToF is unavailable. Once the Commander confirms a fresh,
+     * in-range ToF reading, the normal FlightModeManager descend trajectory is
+     * retained and its EKF HAGL feedback must remain valid. Undefined altitude
+     * sensor combinations or control-path faults never fall through to Manual.
+     */
+    [[nodiscard]] static bool apply_failsafe_override(
+        const msg::FailsafeFlags& flags,
+        const msg::VehicleLocalPosition& position,
+        float& z_setpoint_m,
+        float& vertical_speed_setpoint_m_s) noexcept
+    {
+        if (!flags.valid || flags.control_failure ||
+            flags.reason == msg::FailsafeReason::ImuFailure ||
+            flags.reason == msg::FailsafeReason::BarometerAndTofFailure) {
+            return false;
+        }
+
+        if (flags.emergency_descent) {
+            if (flags.reason != msg::FailsafeReason::BarometerFailure ||
+                flags.tof_final_land ||
+                !std::isfinite(flags.vertical_speed_setpoint_m_s) ||
+                flags.vertical_speed_setpoint_m_s <= 0.0F ||
+                flags.vertical_speed_setpoint_m_s > 1.0F) {
+                return false;
+            }
+            z_setpoint_m = msg::kInvalidFloat;
+            vertical_speed_setpoint_m_s = flags.vertical_speed_setpoint_m_s;
+            return true;
+        }
+
+        if (flags.tof_final_land) {
+            if (flags.reason != msg::FailsafeReason::BarometerFailure ||
+                !std::isfinite(flags.tof_distance_m) ||
+                flags.tof_distance_m < 0.03F ||
+                flags.tof_distance_m > 2.0F ||
+                !position.hagl_valid ||
+                !std::isfinite(position.hagl_m) ||
+                position.hagl_m < 0.0F ||
+                position.hagl_m > 2.0F) {
+                return false;
+            }
+            return true;
+        }
+
+        // Barometer failure must be represented by one of the two explicit
+        // phases. An incomplete/contradictory flag set must not use a stale
+        // FlightModeManager trajectory.
+        if (flags.reason == msg::FailsafeReason::BarometerFailure) {
+            return false;
+        }
+        return true;
     }
 
     [[nodiscard]] middleware::work_queue::WorkQueueStatus start() noexcept
@@ -142,6 +205,10 @@ public:
         if (mode_subscription_.update(m)) mode_sample_ = m;
         msg::ControlAllocatorStatus alloc{};
         if (allocation_subscription_.update(alloc)) allocation_sample_ = alloc;
+        msg::FailsafeFlags failsafe_flags{};
+        if (failsafe_flags_subscription_.update(failsafe_flags)) {
+            failsafe_flags_sample_ = failsafe_flags;
+        }
 
         const std::uint64_t now = clock_now_(clock_context_);
         if (reset_pending_.exchange(false, std::memory_order_acq_rel)) reset();
@@ -172,7 +239,10 @@ public:
                   land_sample_.timestamp_sample, now, config_.maximum_land_age_us) &&
             fresh(allocation_sample_.valid, allocation_sample_.timestamp,
                   allocation_sample_.timestamp_sample, now,
-                  config_.maximum_allocator_age_us);
+                  config_.maximum_allocator_age_us) &&
+            fresh(failsafe_flags_sample_.valid, failsafe_flags_sample_.timestamp,
+                  failsafe_flags_sample_.timestamp_sample, now,
+                  config_.maximum_failsafe_flags_age_us);
         if (!inputs_fresh) {
             reset();
             publish_invalid(now);
@@ -208,11 +278,22 @@ public:
                 dt = static_cast<float>(now - previous_update_us_) * 1.0e-6F;
             }
 
+            float z_setpoint_m = trajectory_sample_.z_m;
+            float vertical_speed_setpoint_m_s = trajectory_sample_.vz_m_s;
+            if (!apply_failsafe_override(
+                    failsafe_flags_sample_, position_sample_,
+                    z_setpoint_m, vertical_speed_setpoint_m_s)) {
+                reset();
+                publish_invalid(now);
+                schedule_next();
+                return;
+            }
+
             const bool upward_trajectory_request =
-                (std::isfinite(trajectory_sample_.vz_m_s) &&
-                 trajectory_sample_.vz_m_s < -config_.takeoff_speed_threshold_m_s) ||
-                (position_sample_.z_valid && std::isfinite(trajectory_sample_.z_m) &&
-                 trajectory_sample_.z_m <
+                (std::isfinite(vertical_speed_setpoint_m_s) &&
+                 vertical_speed_setpoint_m_s < -config_.takeoff_speed_threshold_m_s) ||
+                (position_sample_.z_valid && std::isfinite(z_setpoint_m) &&
+                 z_setpoint_m <
                      position_sample_.z_m - config_.takeoff_altitude_threshold_m);
             // FlightModeManager's explicit Takeoff task publishes an upward
             // trajectory even when the manual control loop is disabled.
@@ -245,8 +326,8 @@ public:
             msg::VehicleThrustSetpoint thrust{};
             msg::VehicleAttitudeSetpoint attitude{};
             const bool valid = controller_.update(
-                position_sample_, trajectory_sample_.z_m,
-                trajectory_sample_.vz_m_s, tilt_x, tilt_y, yaw,
+                position_sample_, z_setpoint_m,
+                vertical_speed_setpoint_m_s, tilt_x, tilt_y, yaw,
                 dt, now, thrust, attitude,
                 takeoff_ramp, thrust_saturated,
                 trajectory_sample_.yawspeed_rad_s);
@@ -317,6 +398,7 @@ private:
     middleware::uorb::Subscription<msg::VehicleLandDetected> land_subscription_;
     middleware::uorb::Subscription<msg::VehicleControlMode> mode_subscription_;
     middleware::uorb::Subscription<msg::ControlAllocatorStatus> allocation_subscription_;
+    middleware::uorb::Subscription<msg::FailsafeFlags> failsafe_flags_subscription_;
     middleware::uorb::SubscriptionCallbackWorkItem<msg::VehicleLocalPosition,
         middleware::work_queue::WorkItem> position_callback_;
     middleware::uorb::SubscriptionCallbackWorkItem<msg::TrajectorySetpoint,
@@ -329,6 +411,8 @@ private:
         middleware::work_queue::WorkItem> mode_callback_;
     middleware::uorb::SubscriptionCallbackWorkItem<msg::ControlAllocatorStatus,
         middleware::work_queue::WorkItem> allocation_callback_;
+    middleware::uorb::SubscriptionCallbackWorkItem<msg::FailsafeFlags,
+        middleware::work_queue::WorkItem> failsafe_flags_callback_;
     middleware::uorb::Topic<msg::VehicleAttitudeSetpoint>& attitude_output_;
     middleware::uorb::Topic<msg::VehicleThrustSetpoint>& thrust_output_;
     PositionControlModuleConfig config_{};
@@ -340,6 +424,7 @@ private:
     msg::VehicleLandDetected land_sample_{};
     msg::VehicleControlMode mode_sample_{};
     msg::ControlAllocatorStatus allocation_sample_{};
+    msg::FailsafeFlags failsafe_flags_sample_{};
     std::uint64_t previous_update_us_{0U};
     std::uint64_t previous_position_sample_us_{0U};
     bool have_previous_update_{false};
