@@ -349,12 +349,15 @@ private:
     {
         bool all_disabled = true;
         for (std::size_t index = 0U; index < kGpio.size(); ++index) {
-            if (!configured_channels_[index]) {
-                continue;
-            }
-            if (pwm_.disable_channel(kGpio[index]) == platform::PwmStatus::Ok) {
+            // Attempt every output after a partial configuration failure. A
+            // backend may have partially configured a channel before returning
+            // an error; NotInitialized means there is no active channel to stop.
+            const platform::PwmStatus status = pwm_.disable_channel(kGpio[index]);
+            if (status == platform::PwmStatus::Ok ||
+                status == platform::PwmStatus::NotInitialized) {
                 configured_channels_[index] = false;
             } else {
+                configured_channels_[index] = true;
                 all_disabled = false;
             }
         }
