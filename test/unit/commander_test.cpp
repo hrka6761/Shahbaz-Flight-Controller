@@ -161,6 +161,7 @@ TEST(Commander, FlightTimeStartsAtLiftoffEdgeAndPersistsAfterLanding)
     FailsafeInput input{};
     input.now = 100U;
     input.land_detected_valid = true;
+    input.heartbeat_valid = true;
     input.landed = true;
     commander.tick(input);
 
