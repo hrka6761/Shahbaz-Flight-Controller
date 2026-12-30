@@ -99,13 +99,13 @@ public:
         }
 
         const auto schedule_status = ScheduleClear();
-        if (schedule_status != middleware::work_queue::WorkQueueStatus::Ok &&
-            schedule_status != middleware::work_queue::WorkQueueStatus::NotScheduled) {
-            return PwmOutWorkItemStatus::SchedulerFailure;
-        }
+        const bool schedule_stopped =
+            schedule_status == middleware::work_queue::WorkQueueStatus::Ok ||
+            schedule_status == middleware::work_queue::WorkQueueStatus::NotScheduled;
 
-        // Keep the state lock while touching hardware so an already
-        // dequeued Run() cannot race the final safe-output/disable sequence.
+        // Even if queue removal reports an error, active_ is already false.
+        // Force the hardware safe state anyway; a later dequeued Run() will
+        // observe inactive_ and cannot re-apply a motor command.
         platform::LockGuard guard(state_mutex_);
         const platform::hrt_abstime now =
             clock_now_ != nullptr ? clock_now_(clock_context_) : 0U;
@@ -113,7 +113,9 @@ public:
             increment_saturating(shutdown_error_count_);
             return PwmOutWorkItemStatus::OutputFailure;
         }
-        return PwmOutWorkItemStatus::Ok;
+        return schedule_stopped
+            ? PwmOutWorkItemStatus::Ok
+            : PwmOutWorkItemStatus::SchedulerFailure;
     }
 
     [[nodiscard]] bool active() const noexcept
