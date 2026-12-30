@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, task/t8.5-app-main-system-integration]
   workflow_dispatch:
 
 permissions:
