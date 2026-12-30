@@ -56,10 +56,9 @@ public:
 
         if (critical_latched_) {
             state_ = FailsafeState::CriticalUndefined;
-        } else if (!input.imu_valid ||
-                   (!input.baro_valid && !input.tof_valid)) {
-            // IMU failure and simultaneous barometer/ToF failure have no
-            // approved automatic motor response in v1. Latch until disarm.
+        } else if (!input.imu_valid) {
+            // IMU failure has no approved automatic motor response in v1.
+            // Latch the undefined state until disarm.
             critical_latched_ = true;
             state_ = FailsafeState::CriticalUndefined;
         } else if (!input.baro_valid) {
@@ -112,8 +111,6 @@ public:
 
         if (!input.imu_valid) {
             output.reason = FailsafeReason::ImuFailure;
-        } else if (!input.baro_valid && !input.tof_valid) {
-            output.reason = FailsafeReason::BarometerAndTofFailure;
         } else if (
             state_ == FailsafeState::BaroFailureDescend ||
             state_ == FailsafeState::TofFinalLand) {
