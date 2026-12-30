@@ -195,9 +195,13 @@ public:
             last_owner_heartbeat_us_ = link_sample_.timestamp_sample;
         }
         health_input.link.valid = link_fresh;
-        health_input.link.connected = owner_link && link_sample_.connected;
-        health_input.link.heartbeat_valid =
-            owner_link && link_sample_.heartbeat_valid;
+        const bool owner_heartbeat_valid =
+            owner_link && link_sample_.connected &&
+            link_sample_.heartbeat_valid &&
+            link_sample_.timestamp_sample != 0U &&
+            link_sample_.timestamp_sample <= now_us;
+        health_input.link.connected = owner_heartbeat_valid;
+        health_input.link.heartbeat_valid = owner_heartbeat_valid;
         health_input.link.timestamp_sample = owner_link
             ? link_sample_.timestamp_sample
             : last_owner_heartbeat_us_;
@@ -209,10 +213,7 @@ public:
         failsafe_input.now = now_us;
         failsafe_input.last_heartbeat = last_owner_heartbeat_us_;
         failsafe_input.heartbeat_valid =
-            owner_link && link_sample_.heartbeat_valid &&
-            link_sample_.timestamp_sample != 0U &&
-            link_sample_.timestamp_sample <= now_us &&
-            last_owner_heartbeat_us_ != 0U &&
+            owner_heartbeat_valid && last_owner_heartbeat_us_ != 0U &&
             last_owner_heartbeat_us_ <= now_us;
         failsafe_input.takeover = owner_link;
         failsafe_input.fresh_command = fresh_manual(now_us);
@@ -229,8 +230,8 @@ public:
         commander_.tick(failsafe_input);
         msg::LinkStatus led_link = link_sample_;
         led_link.valid = link_fresh;
-        led_link.connected = owner_link && link_sample_.connected;
-        led_link.heartbeat_valid = owner_link && link_sample_.heartbeat_valid;
+        led_link.connected = owner_heartbeat_valid;
+        led_link.heartbeat_valid = owner_heartbeat_valid;
         commander_.update_led(led_link, now_us);
         publish_outputs(now_us);
         schedule_next();
@@ -464,8 +465,16 @@ private:
         flags.estimator_failure =
             !fresh_attitude(now_us) || !fresh_position(now_us);
         const FailsafeOutput& failsafe = commander_.failsafe_output();
-        flags.link_lost =
-            failsafe.reason == msg::FailsafeReason::CommunicationsLoss;
+        const bool owner_heartbeat_valid =
+            fresh_link(now_us) && link_sample_.active_client_id != 0U &&
+            !link_sample_.awaiting_takeover && link_sample_.connected &&
+            link_sample_.heartbeat_valid &&
+            link_sample_.timestamp_sample != 0U &&
+            link_sample_.timestamp_sample <= now_us;
+        flags.link_lost = !owner_heartbeat_valid &&
+            now_us >= last_owner_heartbeat_us_ &&
+            (now_us - last_owner_heartbeat_us_) >
+                FailsafeMachine::kCommsLossTimeoutUs;
         flags.reason = failsafe.reason;
         flags.emergency_descent =
             failsafe.state == FailsafeState::BaroFailureDescend;
