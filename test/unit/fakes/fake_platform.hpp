@@ -66,6 +66,18 @@ private:
     std::atomic<bool> locked_{false};
 };
 
+/** @brief Host model of the platform critical section shared with simulated ISR callbacks. */
+class HostIsrCriticalSection final : public platform::IsrCriticalSection {
+public:
+    void enter() noexcept override { mutex_.lock(); }
+    void exit() noexcept override { mutex_.unlock(); }
+    void enter_from_isr() noexcept override { mutex_.lock(); }
+    void exit_from_isr() noexcept override { mutex_.unlock(); }
+
+private:
+    std::mutex mutex_;
+};
+
 /** @brief Host binary semaphore with bounded waits and no heap use in its API. */
 class HostBinarySemaphore final : public platform::BinarySemaphore {
 public:
