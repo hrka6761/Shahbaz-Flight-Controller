@@ -43,6 +43,58 @@ AppRuntime::AppRuntime() noexcept
       status_leds_(gpio_),
       topics_(topic_data_mutex_, topic_callback_mutex_),
       sensor_ingress_(topics_),
+      manual_control_work_item_(
+          flight_queue_, &clock_now, nullptr, topics_.manual_control_input,
+          topics_.link_status, topics_.manual_control_setpoint),
+      ekf_module_(
+          estimator_queue_, &clock_now, nullptr, topics_.sensor_combined,
+          topics_.vehicle_air_data, topics_.distance_sensor,
+          topics_.vehicle_land_detected, topics_.vehicle_attitude,
+          topics_.vehicle_local_position),
+      land_detector_module_(
+          flight_queue_, &clock_now, nullptr, topics_.sensor_combined,
+          topics_.vehicle_local_position, topics_.control_allocator_status,
+          topics_.distance_sensor, topics_.vehicle_land_detected),
+      commander_module_(
+          flight_queue_, &clock_now, nullptr, topics_.sensor_combined,
+          topics_.vehicle_air_data, topics_.distance_sensor,
+          topics_.vehicle_attitude, topics_.vehicle_local_position,
+          topics_.link_status, topics_.vehicle_land_detected,
+          topics_.manual_control_setpoint, topics_.vehicle_command,
+          topics_.actuator_output_status, topics_.vehicle_status,
+          topics_.actuator_armed, topics_.led_control, topics_.failsafe_flags),
+      flight_mode_manager_module_(
+          flight_queue_, &clock_now, nullptr, topics_.manual_control_setpoint,
+          topics_.vehicle_local_position, topics_.vehicle_attitude,
+          topics_.vehicle_land_detected, topics_.link_status,
+          topics_.vehicle_status, topics_.vehicle_command,
+          topics_.trajectory_setpoint, flight_mode_config_),
+      vehicle_control_mode_work_item_(
+          flight_queue_, &clock_now, nullptr, flight_mode_manager_module_,
+          topics_.vehicle_status, topics_.actuator_armed,
+          topics_.trajectory_setpoint, topics_.link_status,
+          topics_.vehicle_control_mode),
+      position_control_module_(
+          flight_queue_, &clock_now, nullptr, topics_.vehicle_local_position,
+          topics_.trajectory_setpoint, topics_.actuator_armed,
+          topics_.vehicle_land_detected, topics_.vehicle_control_mode,
+          topics_.control_allocator_status, topics_.vehicle_attitude_setpoint,
+          topics_.vehicle_thrust_setpoint),
+      attitude_control_module_(
+          rate_queue_, &clock_now, nullptr, topics_.vehicle_attitude,
+          topics_.vehicle_attitude_setpoint, topics_.actuator_armed,
+          topics_.vehicle_control_mode, topics_.vehicle_rates_setpoint),
+      rate_control_module_(
+          rate_queue_, &clock_now, nullptr, topics_.sensor_combined,
+          topics_.vehicle_rates_setpoint, topics_.control_allocator_status,
+          topics_.vehicle_land_detected, topics_.actuator_armed,
+          topics_.vehicle_control_mode, topics_.vehicle_torque_setpoint,
+          rate_control_config_, &AppRuntime::report_control_failure, this),
+      control_allocator_work_item_(
+          rate_queue_, &clock_now, nullptr, topics_.vehicle_torque_setpoint,
+          topics_.vehicle_thrust_setpoint, topics_.actuator_armed,
+          topics_.actuator_motors, topics_.control_allocator_status,
+          allocator_config_),
       imu_work_item_(
           i2c_queue_, imu_driver_, &clock_now, nullptr,
           &SensorIngress::imu_callback, &sensor_ingress_),
@@ -209,15 +261,118 @@ esp_err_t AppRuntime::start() noexcept
     }
 
     sensors_started_ = true;
+
+    const auto start_module = [this](const char* const name,
+                                     const middleware::work_queue::WorkQueueStatus status,
+                                     bool& started) noexcept -> bool {
+        if (status != middleware::work_queue::WorkQueueStatus::Ok) {
+            ESP_LOGE(kTag, "%s startup failed", name);
+            return false;
+        }
+        started = true;
+        return true;
+    };
+
+    using middleware::work_queue::WorkQueueStatus;
+    if (!start_module("manual control", manual_control_work_item_.start(),
+                      manual_control_started_) ||
+        !start_module("EKF", ekf_module_.start(), ekf_started_) ||
+        !start_module("land detector", land_detector_module_.start(),
+                      land_detector_started_) ||
+        !start_module("Commander", commander_module_.start(), commander_started_) ||
+        !start_module("flight mode manager", flight_mode_manager_module_.start(),
+                      flight_mode_manager_started_) ||
+        !start_module("vehicle control mode", vehicle_control_mode_work_item_.start(),
+                      vehicle_control_mode_started_) ||
+        !start_module("position control", position_control_module_.start(),
+                      position_control_started_) ||
+        !start_module("attitude control", attitude_control_module_.start(),
+                      attitude_control_started_) ||
+        !start_module("rate control", rate_control_module_.start(),
+                      rate_control_started_) ||
+        !start_module("control allocator", control_allocator_work_item_.start(),
+                      control_allocator_started_)) {
+        stop();
+        return ESP_FAIL;
+    }
+
     ESP_LOGI(
         kTag,
-        "Sensor drivers started. IMU calibration and barometer ground reference are not provisioned; derived flight estimates remain invalid and Arm is inhibited.");
+        "Sensor ingress, EKF, land detector, manual-control gate, Commander and control modules started. Sensor calibration and barometer ground reference are not provisioned; derived estimates remain invalid and Arm is inhibited. Wi-Fi/DTLS and PWM/ESC output remain disabled pending secure provisioning and hardware acceptance.");
     return ESP_OK;
+}
+
+void AppRuntime::report_control_failure(
+    void* const context,
+    const bool failed,
+    const std::uint64_t now_us) noexcept
+{
+    auto* const runtime = static_cast<AppRuntime*>(context);
+    if (runtime == nullptr) {
+        return;
+    }
+    if (failed && runtime->control_fault_count_ != UINT32_MAX) {
+        ++runtime->control_fault_count_;
+    }
+
+    msg::ActuatorOutputStatus event{};
+    event.timestamp = now_us;
+    event.timestamp_sample = now_us;
+    event.fault = failed
+        ? msg::ActuatorOutputFault::InvalidCommand
+        : msg::ActuatorOutputFault::None;
+    event.error_count = runtime->control_fault_count_;
+    event.valid = now_us != 0U;
+    (void)runtime->topics_.actuator_output_status.publish(event);
 }
 
 platform::hrt_abstime AppRuntime::clock_now(void*) noexcept
 {
     return platform::hrt_absolute_time();
+}
+
+void AppRuntime::stop_modules() noexcept
+{
+    if (control_allocator_started_) {
+        (void)control_allocator_work_item_.stop();
+        control_allocator_started_ = false;
+    }
+    if (rate_control_started_) {
+        (void)rate_control_module_.stop();
+        rate_control_started_ = false;
+    }
+    if (attitude_control_started_) {
+        (void)attitude_control_module_.stop();
+        attitude_control_started_ = false;
+    }
+    if (position_control_started_) {
+        (void)position_control_module_.stop();
+        position_control_started_ = false;
+    }
+    if (vehicle_control_mode_started_) {
+        (void)vehicle_control_mode_work_item_.stop();
+        vehicle_control_mode_started_ = false;
+    }
+    if (flight_mode_manager_started_) {
+        (void)flight_mode_manager_module_.stop();
+        flight_mode_manager_started_ = false;
+    }
+    if (commander_started_) {
+        (void)commander_module_.stop();
+        commander_started_ = false;
+    }
+    if (land_detector_started_) {
+        (void)land_detector_module_.stop();
+        land_detector_started_ = false;
+    }
+    if (ekf_started_) {
+        (void)ekf_module_.stop();
+        ekf_started_ = false;
+    }
+    if (manual_control_started_) {
+        (void)manual_control_work_item_.stop();
+        manual_control_started_ = false;
+    }
 }
 
 void AppRuntime::stop_sensor_workers() noexcept
@@ -246,6 +401,7 @@ void AppRuntime::stop() noexcept
 
     // Stop periodic LED work first, then join every queue task so no worker
     // can still access drivers or topics during teardown.
+    stop_modules();
     (void)status_led_work_item_.stop();
     stop_started_runners();
     stop_sensor_workers();
