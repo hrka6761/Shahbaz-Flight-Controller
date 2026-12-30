@@ -1,14 +1,163 @@
-﻿/** @file ManualControl.hpp @brief Freshness, replay and conscious-takeover gate for stick input. */
+/**
+ * @file ManualControl.hpp
+ * @brief Freshness, replay and conscious-takeover gate for stick input.
+ */
 #pragma once
+
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+
 #include "messages.hpp"
+
 namespace shahbaz::modules::manual_control {
-struct Config final{float deadzone{0.05F},expo{0.3F},slew_per_s{4.0F};std::uint64_t timeout_us{250000},link_loss_latch_us{3000000};};
-class ManualControl final{
-public:explicit ManualControl(Config c={})noexcept:config_(c){}
- [[nodiscard]]bool process(const msg::ManualControlInput& in,const msg::LinkStatus& link,std::uint64_t now,msg::ManualControlSetpoint& out)noexcept{out=msg::ManualControlSetpoint{};if(!link.valid||!link.heartbeat_valid||!link.connected){if(link.valid&&link.comms_lost_ms*1000ULL>config_.link_loss_latch_us)awaiting_takeover_=true;return false;}if(in.timestamp_sample>now||now-in.timestamp_sample>config_.timeout_us||!in.valid||in.seq<=last_seq_)return false;if(awaiting_takeover_){if(!in.takeover_requested)return false;awaiting_takeover_=false;}if(!std::isfinite(in.roll)||!std::isfinite(in.pitch)||!std::isfinite(in.yaw)||!std::isfinite(in.throttle)||in.throttle<0||in.throttle>1)return false;const float dt=last_time_==0?0.02F:std::clamp((now-last_time_)*1e-6F,0.0F,0.1F);float values[3]{shape(in.roll),shape(in.pitch),shape(in.yaw)};float* prev[3]{&last_.roll,&last_.pitch,&last_.yaw};for(unsigned i=0;i<3;++i)*prev[i]=std::clamp(values[i],*prev[i]-config_.slew_per_s*dt,*prev[i]+config_.slew_per_s*dt);last_.timestamp=now;last_.timestamp_sample=in.timestamp_sample;last_.roll=*prev[0];last_.pitch=*prev[1];last_.yaw=*prev[2];last_.throttle=in.throttle;last_.seq=in.seq;last_.valid=true;last_seq_=in.seq;last_time_=now;out=last_;return true;}
- [[nodiscard]]bool awaiting_takeover()const noexcept{return awaiting_takeover_;}
-private:float shape(float v)const noexcept{const float a=std::fabs(v);if(a<=config_.deadzone)return 0;const float x=std::clamp((a-config_.deadzone)/(1.0F-config_.deadzone),0.0F,1.0F);return std::copysign((1-config_.expo)*x+config_.expo*x*x*x,v);}Config config_;msg::ManualControlSetpoint last_{};std::uint32_t last_seq_{0};std::uint64_t last_time_{0};bool awaiting_takeover_{false};
+
+struct Config final {
+    float deadzone{0.05F};
+    float expo{0.3F};
+    float slew_per_s{4.0F};
+    std::uint64_t timeout_us{250000U};
+    std::uint64_t link_status_timeout_us{250000U};
+    std::uint64_t link_loss_latch_us{3000000U};
 };
+
+class ManualControl final {
+public:
+    explicit ManualControl(const Config config = {}) noexcept
+        : config_(config)
+    {
+    }
+
+    [[nodiscard]] bool process(
+        const msg::ManualControlInput& input,
+        const msg::LinkStatus& link,
+        const std::uint64_t now_us,
+        msg::ManualControlSetpoint& output) noexcept
+    {
+        output = msg::ManualControlSetpoint{};
+
+        // LinkStatus is a periodically refreshed snapshot. A stale snapshot
+        // must never authorize stick input, even if its last flags were good.
+        if (!link.valid || link.timestamp == 0U ||
+            link.timestamp > now_us ||
+            (now_us - link.timestamp) > config_.link_status_timeout_us) {
+            awaiting_takeover_ = true;
+            return false;
+        }
+
+        if (!link.connected || !link.heartbeat_valid ||
+            link.active_client_id == 0U) {
+            if (link.comms_lost_ms * 1000ULL > config_.link_loss_latch_us) {
+                awaiting_takeover_ = true;
+            }
+            return false;
+        }
+
+        // Bind the command to the authenticated peer that currently owns
+        // the control lease. A different peer cannot reuse a valid LinkStatus.
+        if (input.client_id == 0U ||
+            input.client_id != link.active_client_id) {
+            return false;
+        }
+
+        if (!input.valid || input.timestamp_sample == 0U ||
+            input.timestamp_sample > now_us ||
+            (now_us - input.timestamp_sample) > config_.timeout_us ||
+            input.seq == 0U || input.seq <= last_seq_) {
+            return false;
+        }
+
+        if (!std::isfinite(input.roll) || !std::isfinite(input.pitch) ||
+            !std::isfinite(input.yaw) || !std::isfinite(input.throttle) ||
+            input.roll < -1.0F || input.roll > 1.0F ||
+            input.pitch < -1.0F || input.pitch > 1.0F ||
+            input.yaw < -1.0F || input.yaw > 1.0F ||
+            input.throttle < 0.0F || input.throttle > 1.0F) {
+            return false;
+        }
+
+        // A takeover request must accompany a fresh, valid command from the
+        // authenticated control owner. Invalid packets cannot clear the latch.
+        if (awaiting_takeover_) {
+            if (!input.takeover_requested) {
+                return false;
+            }
+            awaiting_takeover_ = false;
+        }
+
+        if (last_time_ != 0U && now_us < last_time_) {
+            awaiting_takeover_ = true;
+            return false;
+        }
+
+        const float dt = last_time_ == 0U
+            ? 0.02F
+            : std::clamp(
+                static_cast<float>(now_us - last_time_) * 1.0e-6F,
+                0.0F,
+                0.1F);
+
+        const float shaped[3]{
+            shape(input.roll),
+            shape(input.pitch),
+            shape(input.yaw)};
+
+        float* previous[3]{
+            &last_.roll,
+            &last_.pitch,
+            &last_.yaw};
+
+        for (std::size_t axis = 0U; axis < 3U; ++axis) {
+            const float max_delta = config_.slew_per_s * dt;
+            *previous[axis] = std::clamp(
+                shaped[axis],
+                *previous[axis] - max_delta,
+                *previous[axis] + max_delta);
+        }
+
+        last_.timestamp = now_us;
+        last_.timestamp_sample = input.timestamp_sample;
+        last_.roll = *previous[0];
+        last_.pitch = *previous[1];
+        last_.yaw = *previous[2];
+        last_.throttle = input.throttle;
+        last_.seq = input.seq;
+        last_.valid = true;
+
+        last_seq_ = input.seq;
+        last_time_ = now_us;
+        output = last_;
+        return true;
+    }
+
+    [[nodiscard]] bool awaiting_takeover() const noexcept
+    {
+        return awaiting_takeover_;
+    }
+
+private:
+    [[nodiscard]] float shape(const float value) const noexcept
+    {
+        const float magnitude = std::fabs(value);
+        if (magnitude <= config_.deadzone) {
+            return 0.0F;
+        }
+
+        const float normalized = std::clamp(
+            (magnitude - config_.deadzone) / (1.0F - config_.deadzone),
+            0.0F,
+            1.0F);
+        const float curved =
+            (1.0F - config_.expo) * normalized +
+            config_.expo * normalized * normalized * normalized;
+        return std::copysign(curved, value);
+    }
+
+    Config config_{};
+    msg::ManualControlSetpoint last_{};
+    std::uint32_t last_seq_{0U};
+    std::uint64_t last_time_{0U};
+    bool awaiting_takeover_{false};
+};
+
 } // namespace shahbaz::modules::manual_control
