@@ -158,13 +158,17 @@ esp_err_t AppRuntime::start() noexcept
         return i2c_error;
     }
 
+    platform_ready_ = true;
+
+    // Mark the driver for teardown before init: a partial init failure can
+    // still have registered GPIO/ISR resources that deinit must release.
+    imu_initialized_ = true;
     const auto imu_init = imu_driver_.init();
     if (imu_init != drivers::mpu6050::MPU6050::Status::Ok) {
         ESP_LOGE(kTag, "MPU6050 initialization failed");
         stop_sensor_workers();
         return ESP_FAIL;
     }
-    imu_initialized_ = true;
 
     using middleware::work_queue::WorkQueueStatus;
     if (imu_work_item_.start() != WorkQueueStatus::Ok) {
@@ -201,7 +205,6 @@ esp_err_t AppRuntime::start() noexcept
     }
 
     sensors_started_ = true;
-    platform_ready_ = true;
     ESP_LOGI(
         kTag,
         "Sensor drivers started. IMU calibration and barometer ground reference are not provisioned; derived flight estimates remain invalid and Arm is inhibited.");
