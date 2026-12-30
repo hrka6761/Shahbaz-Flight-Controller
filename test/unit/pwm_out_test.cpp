@@ -142,12 +142,12 @@ TEST(PwmOut, QuadXAllocatorSignsReachFourPwmChannelsAndDisarmImmediately)
         ASSERT_TRUE(allocation.valid);
 
         auto motors = fixture.valid_motors(100U);
-        for (std::size_t motor = 0U; motor < PwmOut::kGpio.size(); ++motor) {
+        for (std::size_t motor = 0U; motor < motors.control.size(); ++motor) {
             motors.control[motor] = allocation.motor[motor];
         }
         ASSERT_EQ(fixture.output.update(motors, armed, 101U), Status::Ok);
 
-        for (std::size_t motor = 0U; motor < PwmOut::kGpio.size(); ++motor) {
+        for (std::size_t motor = 0U; motor < motors.control.size(); ++motor) {
             const std::uint8_t gpio = PwmOut::kGpio[motor];
             if (scenario.expected_sign[motor] > 0) {
                 EXPECT_GT(fixture.pwm.last_pulse[gpio], 1550U);

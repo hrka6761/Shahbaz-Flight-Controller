@@ -142,7 +142,7 @@ esp_err_t DtlsServer::start(
     running_.store(true, std::memory_order_release);
     const BaseType_t task_result = xTaskCreatePinnedToCore(
         &DtlsServer::task_entry, "shz_dtls", kTaskStackBytes,
-        this, kTaskPriority, 0);
+        this, kTaskPriority, &task_handle_, 0);
     if (task_result != pdPASS) {
         running_.store(false, std::memory_order_release);
         cleanup_network();
