@@ -60,6 +60,7 @@ public:
             // IMU failure has no approved automatic motor response in v1.
             // Latch the undefined state until disarm.
             critical_latched_ = true;
+            critical_reason_ = FailsafeReason::ImuFailure;
             state_ = FailsafeState::CriticalUndefined;
         } else if (!input.baro_valid && !input.tof_valid) {
             // With both altitude references unavailable, neither the
@@ -67,6 +68,7 @@ public:
             // v1 has no approved automatic descent or motor action for this
             // simultaneous failure; keep it explicitly undefined and latched.
             critical_latched_ = true;
+            critical_reason_ = FailsafeReason::BarometerAndTofFailure;
             state_ = FailsafeState::CriticalUndefined;
         } else if (!input.baro_valid) {
             // Barometer failure is independent of the communications timer.
@@ -113,10 +115,12 @@ public:
 
         FailsafeOutput output{};
         output.state = state_;
-        output.sensor_fault =
+        output.sensor_fault = critical_latched_ ||
             !input.baro_valid || !input.tof_valid || !input.imu_valid;
 
-        if (!input.imu_valid) {
+        if (critical_latched_) {
+            output.reason = critical_reason_;
+        } else if (!input.imu_valid) {
             output.reason = FailsafeReason::ImuFailure;
         } else if (!input.baro_valid && !input.tof_valid) {
             output.reason = FailsafeReason::BarometerAndTofFailure;
@@ -146,6 +150,7 @@ public:
         hold_start_ = 0U;
         comms_loss_latched_ = false;
         critical_latched_ = false;
+        critical_reason_ = FailsafeReason::None;
     }
 
     [[nodiscard]] FailsafeState state() const noexcept { return state_; }
@@ -177,6 +182,7 @@ private:
     std::uint64_t hold_start_{0U};
     bool comms_loss_latched_{false};
     bool critical_latched_{false};
+    FailsafeReason critical_reason_{FailsafeReason::None};
 };
 
 class Commander final {
