@@ -133,3 +133,24 @@ TEST(ControlAllocatorModule, ReportsRollPitchYawAndThrustSaturationBits)
     EXPECT_TRUE((f.status.saturation_flags & 0x08U) != 0U);
     EXPECT_EQ(f.status.limiting_reason, ControlLimitReason::RollPitchPriority);
 }
+
+
+TEST(ControlAllocatorModule, ResetClearsSlewHistoryBeforeNextArmedEpoch)
+{
+    QuadAllocator allocator;
+    ControlAllocatorModule module{allocator, 1.0F, 1000U};
+    Fixtures f{};
+
+    ASSERT_TRUE(module.update(f.torque, f.thrust, 110U, 0.01F, f.motors, f.status));
+    f.thrust.timestamp_sample = 120U;
+    f.thrust.xyz[2] = -0.9F;
+    ASSERT_TRUE(module.update(f.torque, f.thrust, 130U, 0.01F, f.motors, f.status));
+    EXPECT_NEAR(f.motors.control[0U], 0.51F, 1.0e-6F);
+
+    module.reset();
+    f.thrust.timestamp_sample = 140U;
+    ASSERT_TRUE(module.update(f.torque, f.thrust, 150U, 0.01F, f.motors, f.status));
+    EXPECT_NEAR(f.motors.control[0U], 0.9F, 1.0e-6F);
+    EXPECT_TRUE(f.motors.valid);
+}
+

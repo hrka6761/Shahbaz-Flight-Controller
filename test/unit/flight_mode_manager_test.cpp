@@ -336,6 +336,22 @@ TEST(FlightModeManager, CommanderLandingStateOverridesManualForDescent)
     EXPECT_GT(o.vz_m_s, 0.0F);
 }
 
+TEST(FlightModeManager, UndefinedCommanderFaultDoesNotContinueManualControl)
+{
+    FlightModeManager manager;
+    const Input initial = make_input();
+    ASSERT_TRUE(manager.select(Mode::ManualAltitude, initial));
+    ASSERT_TRUE(manager.update(initial).valid);
+
+    Input fault = make_input(kNow + 10U);
+    fault.status.failsafe = true;
+    fault.status.nav_state = msg::NavState::Manual;
+
+    const auto output = manager.update(fault);
+    EXPECT_FALSE(output.valid);
+    EXPECT_EQ(manager.mode(), Mode::Inactive);
+}
+
 TEST(FlightModeManager, InvalidEstimateOrDisarmFailsClosed)
 {
     FlightModeManager m{};

@@ -32,6 +32,7 @@ using shahbaz::msg::VehicleControlMode;
 using shahbaz::msg::VehicleLandDetected;
 using shahbaz::msg::VehicleLocalPosition;
 using shahbaz::msg::VehicleThrustSetpoint;
+using shahbaz::msg::FailsafeFlags;
 using shahbaz::modules::mc_pos_control::Config;
 using shahbaz::modules::mc_pos_control::ControlMath;
 using shahbaz::modules::mc_pos_control::PositionControl;
@@ -67,6 +68,13 @@ ActuatorArmed armed(const std::uint64_t t,const bool on=true) {
     ActuatorArmed p{}; p.timestamp=t; p.timestamp_sample=t;
     p.armed=on; p.valid=true; return p;
 }
+FailsafeFlags failsafe_flags(const std::uint64_t t) {
+    FailsafeFlags p{};
+    p.timestamp = t;
+    p.timestamp_sample = t;
+    p.valid = true;
+    return p;
+}
 VehicleControlMode mode(const std::uint64_t t,const bool altitude=true,
         const bool auto_takeoff=false,const bool manual=true) {
     VehicleControlMode p{}; p.timestamp=t; p.timestamp_sample=t;
@@ -84,6 +92,79 @@ float magnitude(const VehicleThrustSetpoint& p) noexcept {
     return std::sqrt(p.xyz[0]*p.xyz[0]+p.xyz[1]*p.xyz[1]+p.xyz[2]*p.xyz[2]);
 }
 } // namespace
+
+TEST(PositionControlFailsafePolicy, BarometerFailureUsesCommanderDescentSetpoint)
+{
+    FailsafeFlags flags{};
+    flags.timestamp = flags.timestamp_sample = 100U;
+    flags.valid = true;
+    flags.reason = shahbaz::msg::FailsafeReason::BarometerFailure;
+    flags.emergency_descent = true;
+    flags.vertical_speed_setpoint_m_s = 0.3F;
+
+    VehicleLocalPosition position{};
+    position.valid = position.z_valid = position.vz_valid = true;
+    position.timestamp = position.timestamp_sample = 100U;
+    position.z_m = 1.0F;
+    position.vz_m_s = 0.0F;
+    // ToF is intentionally unavailable during the first descent phase.
+    position.hagl_valid = false;
+
+    float z_setpoint = 0.0F;
+    float vertical_speed_setpoint = 0.0F;
+    ASSERT_TRUE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+    EXPECT_TRUE(std::isnan(z_setpoint));
+    EXPECT_FLOAT_EQ(vertical_speed_setpoint, 0.3F);
+}
+
+TEST(PositionControlFailsafePolicy, ToFFinalLandingRequiresValidRangeAndHagl)
+{
+    FailsafeFlags flags{};
+    flags.valid = true;
+    flags.reason = shahbaz::msg::FailsafeReason::BarometerFailure;
+    flags.tof_final_land = true;
+    flags.tof_distance_m = 1.1F;
+
+    VehicleLocalPosition position{};
+    position.hagl_valid = true;
+    position.hagl_m = 1.1F;
+
+    float z_setpoint = shahbaz::msg::kInvalidFloat;
+    float vertical_speed_setpoint = 0.25F;
+    EXPECT_TRUE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+    EXPECT_TRUE(std::isnan(z_setpoint));
+    EXPECT_FLOAT_EQ(vertical_speed_setpoint, 0.25F);
+
+    position.hagl_valid = false;
+    EXPECT_FALSE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+    position.hagl_valid = true;
+    flags.tof_distance_m = 2.5F;
+    EXPECT_FALSE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+}
+
+TEST(PositionControlFailsafePolicy, UndefinedDualAltitudeFailureAndControlFaultFailClosed)
+{
+    FailsafeFlags flags{};
+    flags.valid = true;
+    VehicleLocalPosition position{};
+    float z_setpoint = 0.0F;
+    float vertical_speed_setpoint = 0.0F;
+
+    flags.reason = shahbaz::msg::FailsafeReason::BarometerAndTofFailure;
+    EXPECT_FALSE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+
+    flags.reason = shahbaz::msg::FailsafeReason::BarometerFailure;
+    flags.control_failure = true;
+    flags.emergency_descent = true;
+    flags.vertical_speed_setpoint_m_s = 0.3F;
+    EXPECT_FALSE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+}
 
 TEST(ControlMath, LimitTiltPreservesMagnitudeAndClampsDirection) {
     Vector3f v{2,0,-1}; const float n=v.norm();
@@ -274,17 +355,19 @@ TEST(PositionControlModule, RunsTakeoffRampAndPublishesBothSetpoints) {
     Topic<VehicleLandDetected> ld{shahbaz::msg::TopicId::VehicleLandDetected,data,callbacks};
     Topic<VehicleControlMode> md{shahbaz::msg::TopicId::VehicleControlMode,data,callbacks};
     Topic<ControlAllocatorStatus> al{shahbaz::msg::TopicId::ControlAllocatorStatus,data,callbacks};
+    Topic<FailsafeFlags> ff{shahbaz::msg::TopicId::FailsafeFlags,data,callbacks};
     Topic<VehicleAttitudeSetpoint> ao{shahbaz::msg::TopicId::VehicleAttitudeSetpoint,data,callbacks};
     Topic<VehicleThrustSetpoint> to{shahbaz::msg::TopicId::VehicleThrustSetpoint,data,callbacks};
     PositionControlModuleConfig cfg{};cfg.takeoff.spoolup_us=100000;
     cfg.takeoff.rampup_us=200000;cfg.update_interval_us=10000;
     cfg.maximum_control_dt_us=150000;cfg.controller.maximum_dt_s=.15F;
-    PositionControlModule m{queue,&fake_now,&clock,pos,traj,arm,ld,md,al,ao,to,cfg};
+    PositionControlModule m{queue,&fake_now,&clock,pos,traj,arm,ld,md,al,ff,ao,to,cfg};
     ASSERT_TRUE(m.ready());ASSERT_EQ(m.start(),WorkQueueStatus::Ok);ASSERT_TRUE(queue.run_one(clock.now()));
     auto pub=[&](float zsp) {
         (void)traj.publish(trajectory(clock.now(),zsp));(void)arm.publish(armed(clock.now()));
         (void)ld.publish(land(clock.now()));(void)md.publish(mode(clock.now()));
-        (void)al.publish(allocation(clock.now()));(void)pos.publish(position(clock.now()));
+        (void)al.publish(allocation(clock.now()));
+        (void)ff.publish(failsafe_flags(clock.now()));(void)pos.publish(position(clock.now()));
         ASSERT_TRUE(queue.run_one(clock.now()));
     };
     pub(0);ASSERT_TRUE(m.last_update_valid());
@@ -310,22 +393,25 @@ TEST(PositionControlModule, DisarmedAndStaleEkfPublishInvalidSetpoints) {
     Topic<VehicleLandDetected> ld{shahbaz::msg::TopicId::VehicleLandDetected,data,callbacks};
     Topic<VehicleControlMode> md{shahbaz::msg::TopicId::VehicleControlMode,data,callbacks};
     Topic<ControlAllocatorStatus> al{shahbaz::msg::TopicId::ControlAllocatorStatus,data,callbacks};
+    Topic<FailsafeFlags> ff{shahbaz::msg::TopicId::FailsafeFlags,data,callbacks};
     Topic<VehicleAttitudeSetpoint> ao{shahbaz::msg::TopicId::VehicleAttitudeSetpoint,data,callbacks};
     Topic<VehicleThrustSetpoint> to{shahbaz::msg::TopicId::VehicleThrustSetpoint,data,callbacks};
     PositionControlModuleConfig cfg{};cfg.controller.maximum_position_age_us=100;
     cfg.maximum_trajectory_age_us=100;cfg.maximum_land_age_us=100;
     cfg.maximum_arm_mode_age_us=100;cfg.update_interval_us=50;
-    PositionControlModule m{queue,&fake_now,&clock,pos,traj,arm,ld,md,al,ao,to,cfg};
+    PositionControlModule m{queue,&fake_now,&clock,pos,traj,arm,ld,md,al,ff,ao,to,cfg};
     ASSERT_TRUE(m.ready());ASSERT_EQ(m.start(),WorkQueueStatus::Ok);ASSERT_TRUE(queue.run_one(clock.now()));
     (void)traj.publish(trajectory(clock.now()));(void)arm.publish(armed(clock.now(),false));
     (void)ld.publish(land(clock.now()));(void)md.publish(mode(clock.now()));
-    (void)al.publish(allocation(clock.now()));(void)pos.publish(position(clock.now()));
+    (void)al.publish(allocation(clock.now()));
+        (void)ff.publish(failsafe_flags(clock.now()));(void)pos.publish(position(clock.now()));
     ASSERT_TRUE(queue.run_one(clock.now()));EXPECT_FALSE(m.last_update_valid());
     VehicleThrustSetpoint thrust{};std::uint64_t gen=0;
     ASSERT_EQ(to.copy(thrust,gen),shahbaz::middleware::uorb::TopicStatus::Ok);EXPECT_FALSE(thrust.valid);
     clock.advance_us(10);(void)traj.publish(trajectory(clock.now()));(void)arm.publish(armed(clock.now()));
     (void)ld.publish(land(clock.now()));(void)md.publish(mode(clock.now()));
-    (void)al.publish(allocation(clock.now()));(void)pos.publish(position(clock.now()));
+    (void)al.publish(allocation(clock.now()));
+        (void)ff.publish(failsafe_flags(clock.now()));(void)pos.publish(position(clock.now()));
     ASSERT_TRUE(queue.run_one(clock.now()));EXPECT_TRUE(m.last_update_valid());
     clock.advance_us(150);ASSERT_TRUE(queue.run_one(clock.now()));EXPECT_FALSE(m.last_update_valid());
     ASSERT_EQ(to.copy(thrust,gen),shahbaz::middleware::uorb::TopicStatus::Ok);EXPECT_FALSE(thrust.valid);
@@ -341,6 +427,7 @@ TEST(PositionControlModule, ExplicitUpwardTrajectoryStartsTakeoffRampWithoutManu
     Topic<VehicleLandDetected> ld{shahbaz::msg::TopicId::VehicleLandDetected, data, callbacks};
     Topic<VehicleControlMode> md{shahbaz::msg::TopicId::VehicleControlMode, data, callbacks};
     Topic<ControlAllocatorStatus> al{shahbaz::msg::TopicId::ControlAllocatorStatus, data, callbacks};
+    Topic<FailsafeFlags> ff{shahbaz::msg::TopicId::FailsafeFlags, data, callbacks};
     Topic<VehicleAttitudeSetpoint> ao{shahbaz::msg::TopicId::VehicleAttitudeSetpoint, data, callbacks};
     Topic<VehicleThrustSetpoint> to{shahbaz::msg::TopicId::VehicleThrustSetpoint, data, callbacks};
 
@@ -356,7 +443,7 @@ TEST(PositionControlModule, ExplicitUpwardTrajectoryStartsTakeoffRampWithoutManu
     cfg.controller.maximum_position_age_us = 200000U;
 
     PositionControlModule m{queue, &fake_now, &clock,
-        pos, traj, arm, ld, md, al, ao, to, cfg};
+        pos, traj, arm, ld, md, al, ff, ao, to, cfg};
     ASSERT_TRUE(m.ready());
     ASSERT_EQ(m.start(), WorkQueueStatus::Ok);
     ASSERT_TRUE(queue.run_one(clock.now()));
@@ -372,6 +459,7 @@ TEST(PositionControlModule, ExplicitUpwardTrajectoryStartsTakeoffRampWithoutManu
         (void)ld.publish(land(time_us, true));
         (void)md.publish(mode(time_us, true, false, false));
         (void)al.publish(allocation(time_us));
+        (void)ff.publish(failsafe_flags(time_us));
         (void)pos.publish(position(time_us, 0.0F, 0.0F));
         ASSERT_TRUE(queue.run_one(clock.now()));
     };
@@ -409,6 +497,7 @@ TEST(PositionControlModule, AlreadyAirborneStartupDoesNotHoldCollectiveAtZero) {
     Topic<VehicleLandDetected> ld{shahbaz::msg::TopicId::VehicleLandDetected, data, callbacks};
     Topic<VehicleControlMode> md{shahbaz::msg::TopicId::VehicleControlMode, data, callbacks};
     Topic<ControlAllocatorStatus> al{shahbaz::msg::TopicId::ControlAllocatorStatus, data, callbacks};
+    Topic<FailsafeFlags> ff{shahbaz::msg::TopicId::FailsafeFlags, data, callbacks};
     Topic<VehicleAttitudeSetpoint> ao{shahbaz::msg::TopicId::VehicleAttitudeSetpoint, data, callbacks};
     Topic<VehicleThrustSetpoint> to{shahbaz::msg::TopicId::VehicleThrustSetpoint, data, callbacks};
 
@@ -421,7 +510,7 @@ TEST(PositionControlModule, AlreadyAirborneStartupDoesNotHoldCollectiveAtZero) {
     cfg.maximum_arm_mode_age_us = 100000U;
     cfg.maximum_allocator_age_us = 100000U;
     cfg.controller.maximum_position_age_us = 100000U;
-    PositionControlModule m{queue, &fake_now, &clock, pos, traj, arm, ld, md, al, ao, to, cfg};
+    PositionControlModule m{queue, &fake_now, &clock, pos, traj, arm, ld, md, al, ff, ao, to, cfg};
     ASSERT_TRUE(m.ready());
     ASSERT_EQ(m.start(), WorkQueueStatus::Ok);
     ASSERT_TRUE(queue.run_one(clock.now()));
@@ -432,6 +521,7 @@ TEST(PositionControlModule, AlreadyAirborneStartupDoesNotHoldCollectiveAtZero) {
         (void)ld.publish(land(clock.now(), false));
         (void)md.publish(mode(clock.now()));
         (void)al.publish(allocation(clock.now()));
+        (void)ff.publish(failsafe_flags(clock.now()));
         (void)pos.publish(position(clock.now()));
         ASSERT_TRUE(queue.run_one(clock.now()));
     };
@@ -454,10 +544,11 @@ TEST(PositionControlModule, CallbackRegistrationFailureFailsReadiness) {
     Topic<VehicleLandDetected> ld{shahbaz::msg::TopicId::VehicleLandDetected,data,callbacks};
     Topic<VehicleControlMode> md{shahbaz::msg::TopicId::VehicleControlMode,data,callbacks};
     Topic<ControlAllocatorStatus> al{shahbaz::msg::TopicId::ControlAllocatorStatus,data,callbacks};
+    Topic<FailsafeFlags> ff{shahbaz::msg::TopicId::FailsafeFlags,data,callbacks};
     Topic<VehicleAttitudeSetpoint> ao{shahbaz::msg::TopicId::VehicleAttitudeSetpoint,data,callbacks};
     Topic<VehicleThrustSetpoint> to{shahbaz::msg::TopicId::VehicleThrustSetpoint,data,callbacks};
     std::array<shahbaz::middleware::uorb::CallbackHandle,8U> handles{};
     for(auto& h:handles)ASSERT_EQ(pos.subscribe(&noop_topic_callback,&h,h),shahbaz::middleware::uorb::TopicStatus::Ok);
-    PositionControlModule m{queue,&fake_now,&clock,pos,traj,arm,ld,md,al,ao,to};
+    PositionControlModule m{queue,&fake_now,&clock,pos,traj,arm,ld,md,al,ff,ao,to};
     EXPECT_FALSE(m.ready());EXPECT_EQ(m.start(),WorkQueueStatus::InvalidArgument);
 }

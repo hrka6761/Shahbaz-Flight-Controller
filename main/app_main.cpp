@@ -1,50 +1,60 @@
 /**
  * @file app_main.cpp
- * @brief Fail-closed diagnostic boot. Flight outputs remain unavailable.
+ * @brief ESP-IDF entry point; all flight functionality is gated by AppRuntime.
  */
+#include "AppRuntime.hpp"
 
-#include "EspI2cBus.hpp"
-#include "EspNvsStorage.hpp"
-#include "esp_chip_info.h"
-#include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_psram.h"
+#include "esp_task_wdt.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "shahbaz/board_config.hpp"
-#include "shahbaz/platform/hrt.hpp"
 
 namespace {
-constexpr const char* kTag = "shahbaz_boot";
-
-[[noreturn]] void stop_without_actuators(const char* stage, esp_err_t error)
-{
-    ESP_LOGE(kTag, "Boot stopped at %s: %s; ESC outputs were never configured",
-             stage, esp_err_to_name(error));
-    for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+constexpr char kTag[] = "ShahbazBoot";
 }
-} // namespace
 
-/** @brief Initializes only non-actuator platform resources. Flight remains disabled. */
-extern "C" void app_main()
+extern "C" void app_main(void)
 {
-    esp_chip_info_t chip{};
-    esp_chip_info(&chip);
-    if (chip.model != CHIP_ESP32S3) stop_without_actuators("chip model", ESP_ERR_NOT_SUPPORTED);
-    if (!esp_psram_is_initialized()) stop_without_actuators("PSRAM", ESP_ERR_INVALID_STATE);
-    ESP_LOGI(kTag, "ESP32-S3 cores=%d internal_free=%u uptime_us=%llu",
-             chip.cores, static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-             static_cast<unsigned long long>(shahbaz::platform::hrt_absolute_time()));
+    static shahbaz::app::AppRuntime runtime;
 
-    static shahbaz::esp32s3::EspNvsStorage storage;
-    const esp_err_t nvs_error = storage.init();
-    if (nvs_error != ESP_OK) stop_without_actuators("NVS", nvs_error);
+    const esp_err_t status = runtime.start();
+    if (status != ESP_OK) {
+        ESP_LOGE(
+            kTag,
+            "Safe boot stopped: %s. Started workers were rolled back; flight and motor outputs remain disabled.",
+            esp_err_to_name(status));
+    } else {
+        ESP_LOGI(
+            kTag,
+            "Application runtime started. Sensor calibration and barometer ground reference are not provisioned, so Arm remains inhibited. Wi-Fi/DTLS and PWM/ESC outputs remain disabled pending secure provisioning and hardware acceptance.");
+    }
 
-    static shahbaz::esp32s3::EspI2cBus bus;
-    const esp_err_t i2c_error = bus.init(false);
-    if (i2c_error != ESP_OK) stop_without_actuators("I2C", i2c_error);
+    // Register the supervisor only after startup, so a long sensor/NVS
+    // initialization sequence is not mistaken for a stalled runtime task.
+    const esp_err_t watchdog_status = esp_task_wdt_add(nullptr);
+    const bool watchdog_registered = watchdog_status == ESP_OK;
+    if (!watchdog_registered) {
+        ESP_LOGE(kTag, "Failed to register app_main with Task Watchdog: %s",
+                 esp_err_to_name(watchdog_status));
+    }
 
-    // Sensor, estimator, controller, link and ESC startup require the verified
-    // hardware configuration and a complete supervised task graph.
-    ESP_LOGW(kTag, "Non-actuator HAL ready; flight disabled, ESC outputs unconfigured");
+    // The application runtime is static-lifetime. This task supervises the
+    // WorkQueue runners and periodically emits stack/CPU diagnostic snapshots.
+    constexpr std::uint64_t kMetricsIntervalUs = 10000000U;
+    std::uint64_t next_metrics_us =
+        static_cast<std::uint64_t>(esp_timer_get_time()) + kMetricsIntervalUs;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000U));
+        if (watchdog_registered && esp_task_wdt_reset() != ESP_OK) {
+            ESP_LOGE(kTag, "app_main Task Watchdog reset failed");
+        }
+
+        const std::uint64_t now_us =
+            static_cast<std::uint64_t>(esp_timer_get_time());
+        if (now_us >= next_metrics_us) {
+            runtime.report_runtime_metrics();
+            next_metrics_us = now_us + kMetricsIntervalUs;
+        }
+    }
 }

@@ -1,5 +1,7 @@
 #include "EspI2cBus.hpp"
 
+#include <limits>
+
 #include "shahbaz/board_config.hpp"
 
 namespace shahbaz::esp32s3 {
@@ -72,7 +74,10 @@ i2c_master_dev_handle_t EspI2cBus::device(std::uint8_t address) const noexcept
 
 int EspI2cBus::timeout_ms(std::uint32_t timeout_us) noexcept
 {
-    return static_cast<int>((static_cast<std::uint64_t>(timeout_us) + 999U) / 1000U);
+    const std::uint64_t milliseconds =
+        (static_cast<std::uint64_t>(timeout_us) + 999U) / 1000U;
+    const auto maximum = static_cast<std::uint64_t>(std::numeric_limits<int>::max());
+    return static_cast<int>(milliseconds > maximum ? maximum : milliseconds);
 }
 
 platform::I2cStatus EspI2cBus::status(esp_err_t error) noexcept

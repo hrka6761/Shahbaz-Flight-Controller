@@ -1,17 +1,32 @@
 # ESP32-S3 platform backend
 
-This directory contains initial ESP-IDF 5.4.4 implementations of selected contracts in `platform/include/shahbaz/platform`. These backends are not yet integrated into a flight-ready boot sequence.
+This directory contains the ESP-IDF v5.4.4 implementations of the hardware-independent contracts in `platform/include/shahbaz/platform`. The current app composition is in `main/AppRuntime.cpp`; successful compilation is not physical board acceptance.
 
-| Contract | ESP-IDF implementation target | Board decision |
+| Contract | Implementation | Current policy / limitation |
 |---|---|---|
-| HRT | `esp_timer_get_time()` | implemented in `platform/esp32s3/EspHrt.cpp`; public header remains SDK-independent; microseconds |
-| RTOS | FreeRTOS pinned task, semaphore and task notifications | Core affinity must be measured after inventorying IDF tasks |
-| I2C | `EspI2cBus` using `i2c_new_master_bus` and preallocated device handles | SDA 8, SCL 9, 100 kHz; physical pull-ups and address straps unverified |
-| GPIO/ISR | `EspGpio` using GPIO driver and per-pin ISR service | restricted to 10/11/12/13; ISR callback must remain nonblocking |
-| Storage | `EspNvsStorage` using namespace `shahbaz_params` | no automatic erase on init failure; arm state must be wired by the application |
-| Wi-Fi | DtlsServer with WPA2 SoftAP, one UDP socket and up to two endpoint-bound Mbed TLS DTLS 1.2 sessions | DHE-PSK/AES-128-GCM/SHA-256, RFC 3526 group 14, HelloVerify cookie and anti-replay; no plaintext path |
-| ESC PWM | pending confirmed ESC protocol and pulse range | no motor output backend or boot activation |
+| HRT | `EspHrt.cpp` uses `esp_timer_get_time()` | Monotonic microseconds; FreeRTOS ticks are not used as flight timestamps. |
+| RTOS | `EspRtos.cpp/.hpp` | FreeRTOS tasks, mutexes, binary semaphores, notifications and ISR-safe notification; WorkQueue runners attach/detach wakeups and join on shutdown. |
+| I2C | `EspI2cBus.cpp/.hpp` using the ESP-IDF `i2c_master` driver | GPIO8/9, 100 kHz, fixed handles for MPU6050, MS5611 (0x77/0x76), VL53L0X and SHT30 (0x44/0x45). Internal pull-ups are disabled by AppRuntime; measure actual pull-ups/rise time before selecting a different policy or 400 kHz. |
+| GPIO/ISR | `EspGpio.cpp/.hpp` | GPIO10/11 status LEDs, GPIO12 IMU interrupt and GPIO13 only for optional XSHUT. The current AppRuntime deliberately does not pass GPIO13 to the VL53L0X driver until that wiring is verified. ISR callback call-graph/IRAM behavior still needs target validation. |
+| Storage | `EspNvsStorage.cpp/.hpp` | NVS namespace `shahbaz_params`; no automatic erase on init failure; parameter writes/commit are rejected while armed. This is not a secure Wi-Fi secret store. |
+| PWM | `EspPwmTimer.cpp/.hpp` using LEDC | GPIO4–GPIO7 bounded channels with caller-supplied frequency and pulse limits. `PwmOutWorkItem` consumes fresh actuator/arming topics at 1 kHz; `AppRuntime::start_pwm_output()` is explicit opt-in and receives a measured ESC `Config`. No calibration is embedded and runtime startup never enables PWM automatically. |
+| Wi-Fi | `DtlsServer.cpp/.hpp` | WPA2 SoftAP, UDP and endpoint-bound DTLS 1.2 sessions using DHE-PSK/AES-128-GCM/SHA-256 and RFC 3526 group 14; cookies and DTLS anti-replay; no plaintext fallback. `AppRuntime::start_wifi_transport()` starts it only after an external secure provisioner supplies credentials; `app_main` does not start it automatically. |
 
-DtlsServer provides the first ESP-IDF Wi-Fi transport implementation. It validates provisioned credentials, starts a WPA2-only SoftAP with two-station capacity, accepts only UDP traffic mapped to an associated station IP/MAC, and gives each fixed IP/port endpoint an independent DTLS 1.2 state machine. Only successfully authenticated and decrypted datagrams are passed to WifiLink; there is no plaintext fallback. DHE uses the pinned RFC 3526 2048-bit MODP group 14. Handshake state, datagram queues, Mbed TLS callbacks and WifiLink calls are owned by one FreeRTOS task.
+## Runtime composition and safety gates
 
-The transport is not started by app_main. A future composition root must supply a credential provider and non-blocking application callbacks before enabling it. This repository does not yet contain that provisioner or physical ESP32-S3/Android interoperability evidence. The official Android transport client is merged in `hrka6761/Shahbaz-Android-Controller` (merge commit `66016cce1eeaa0c23cfa3c001a41d915f9db0ce6`, client head `2310fb503a5d00b1c4fe227c4f66f62917e31d53`). CI run `52717129994` passed Kotlin compile/unit/lint/assemble and a Host cross-library DTLS 1.2 handshake plus encrypted application-data exchange against the pinned Espressif Mbed TLS server. This is not physical ESP32-S3/Android radio interoperability; that HIL remains pending. RSSI acquisition is best-effort through the ESP-IDF station-list API; failed/unavailable measurements remain invalid and must not be presented as zero. Build success is not hardware behavior or timing evidence. WorkQueue, RTOS task/core policy, watchdog supervision and actuator lifecycle remain unimplemented. Electrical checks (including safe BEC/USB separation and pull-up measurement) must precede power-on.
+The T8.5 application runtime registers six fixed-capacity WorkQueues and their FreeRTOS runners, initializes parameter NVS and I2C, starts the four sensor work items and sensor-health monitor, then composes EKF, land detection, manual-control validation, Commander, FlightModeManager, vehicle-control-mode publication, Position/Attitude/Rate control and the internal control allocator. The WorkQueue runner and supervisor tasks use the Task Watchdog. Startup is fail-closed and shutdown retains driver resources if a runner cannot be joined.
+
+T9.1 software configuration pins `wq_rate` to Core 1 and the I2C, estimator, flight, communications and system runners to Core 0. Wi-Fi/LwIP/DTLS task affinity is configured for Core 0. This is the intended topology, not proof of actual task placement, timing or CPU margin; those must be recorded on the physical ESP32-S3.
+
+The following paths remain intentionally gated:
+
+- **PWM/ESC:** the driver and 1 kHz WorkItem are integrated and Host-tested, but output channels remain unconfigured until T8.3 measures and approves the ESC protocol, frequency, safe pulse values, motor mapping and power arrangement. The explicit `start_pwm_output()` API is not called during boot.
+- **Wi-Fi/DTLS:** the server and application bridge are integrated; `start_wifi_transport()` requires a cryptographically random passphrase from a secure external provisioner. The secret is not hard-coded or stored in ordinary parameter NVS. The API is not invoked during boot, and physical Android↔ESP32-S3 interoperability remains a separate T8.4 HIL gate.
+- **Arm:** IMU calibration, barometer ground reference and Commander health conditions remain mandatory. No safety gate is bypassed.
+- **Sensor wiring:** XSHUT GPIO13 is not driven by AppRuntime until the exact sensor breakout and connection are verified. Internal I2C pull-ups are disabled by default to avoid silently paralleling unknown module pull-ups.
+
+The official Android client is merged in `hrka6761/Shahbaz-Android-Controller` (merge commit `66016cce1eeaa0c23cfa3c001a41d915f9db0ce6`). Android CI run `52717129994` passed Kotlin compile/unit/lint/assemble and cross-library Host DTLS 1.2 handshake plus encrypted application-data exchange against the pinned Espressif Mbed TLS source. This does not prove radio interoperability or field range.
+
+## Verification boundary
+
+Host ASan/UBSan, middleware TSan and ESP-IDF cross-build jobs validate source behavior and target compilation. They do not measure sensor-bus electrical behavior, PWM waveforms, motor direction, BEC integrity, RF performance, actual task affinity, board boot, CPU/stack margin or flight characteristics. Record all physical results under `test/hil/`; do not convert pending hardware rows to PASS from CI alone.

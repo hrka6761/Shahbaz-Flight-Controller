@@ -17,6 +17,22 @@ CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 # CPU frequency and FreeRTOS tick rate intentionally remain at ESP-IDF defaults
 # until task rates, CPU load, and timing margins have been measured.
 
+# T8.5: supervise application WorkQueue tasks and both CPU idle tasks.
+# Keep panic-on-watchdog disabled until the actuator hardware's reset/disarm
+# behavior is physically verified; TWDT still detects and reports stalled tasks.
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+
+# T8.5 runtime CPU instrumentation. ESP Timer provides a 1 MHz counter;
+# U64 avoids rollover during long bench sessions.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
+CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
+
 # T8.4: Mbed TLS DTLS 1.2 server and the approved DHE-PSK cipher suite.
 # DTLS and PSK support are disabled by IDF defaults and must be explicit.
 CONFIG_MBEDTLS_TLS_SERVER_ONLY=y

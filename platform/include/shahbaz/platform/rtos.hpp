@@ -24,6 +24,30 @@ public:
 private:
     Mutex& mutex_;
 };
+/** @brief Target-provided bounded critical section shared by task and ISR producers. */
+class IsrCriticalSection {
+public:
+    virtual ~IsrCriticalSection() = default;
+    virtual void enter() noexcept = 0;
+    virtual void exit() noexcept = 0;
+    virtual void enter_from_isr() noexcept = 0;
+    virtual void exit_from_isr() noexcept = 0;
+};
+
+/** @brief Task-context guard for a critical section that is also entered from ISR context. */
+class IsrCriticalGuard final {
+public:
+    explicit IsrCriticalGuard(IsrCriticalSection& section) noexcept : section_(section)
+    {
+        section_.enter();
+    }
+    ~IsrCriticalGuard() { section_.exit(); }
+    IsrCriticalGuard(const IsrCriticalGuard&) = delete;
+    IsrCriticalGuard& operator=(const IsrCriticalGuard&) = delete;
+private:
+    IsrCriticalSection& section_;
+};
+
 class BinarySemaphore {
 public:
     virtual ~BinarySemaphore() = default;

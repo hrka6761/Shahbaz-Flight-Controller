@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, task/t8.5-app-main-system-integration]
   workflow_dispatch:
 
 permissions:
@@ -67,7 +67,7 @@ jobs:
         run: cmake --build build/host-tsan --parallel 2
 
       - name: Run middleware concurrency tests
-        run: ctest --test-dir build/host-tsan -R "Uorb|WorkQueue|WorkQueueManager|WorkQueueRunner|ModuleBase|Parameters" --output-on-failure --timeout 120
+        run: ctest --test-dir build/host-tsan -R "Uorb|WorkQueue|WorkQueueManager|WorkQueueRunner|ModuleBase|Parameters|RateControlTiming" --output-on-failure --timeout 120
 
   esp32s3-idf-build:
     name: ESP32-S3 firmware build (ESP-IDF v5.4.4)

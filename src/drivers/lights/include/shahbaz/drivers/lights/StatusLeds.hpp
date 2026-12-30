@@ -43,6 +43,14 @@ public:
         control.valid = true;
         control.green_on = link_valid && heartbeat_valid;
         control.red_blink = !control.green_on;
+        return update(control, now_us);
+    }
+
+    /** @brief Applies the authoritative Commander LED request. */
+    [[nodiscard]] platform::GpioStatus update(
+        const msg::LedControl& control,
+        const std::uint64_t now_us) noexcept
+    {
         return controller_.update(control, now_us);
     }
 

@@ -119,7 +119,7 @@ Callbacks are synchronous in the current API and must be short and bounded. A ca
 
 ### 6.2 Work queues
 
-src/middleware/work_queue/ defines a fixed-capacity queue (32 items) with immediate, delayed, periodic, and cancellation operations. The intended queue groups are:
+src/middleware/work_queue/ defines a fixed-capacity queue (32 task-context items plus a bounded ISR-pending queue) with immediate, delayed, periodic, cancellation and runner-wakeup operations. The current ESP32-S3 composition registers six queues:
 
 - I2c0
 - Estimator
@@ -128,13 +128,15 @@ src/middleware/work_queue/ defines a fixed-capacity queue (32 items) with immedi
 - Comms
 - System
 
-The intended deployment uses one serialized consumer task per queue. A queue runner repeatedly executes due work and blocks/yields when no work is ready. Work-item callbacks must be bounded and non-blocking.
+Each queue is attached to one FreeRTOS runner task. The ESP32-S3 runner attaches/detaches the queue wakeup, drains due work, and uses a bounded wait. The I2C queue also receives an ESP-IDF portMUX-backed ISR critical-section provider for the MPU6050 data-ready path. Work-item callbacks must remain bounded and non-blocking.
 
-The queue data structure and scheduling policy exist in portable code, but the ESP-IDF runner/task graph and complete module integration are not yet implemented. Do not infer real-time scheduling or timing guarantees from Host tests.
+The runner/task graph and primary sensor/control module composition are now wired from main/AppRuntime.cpp. Host tests and cross-compilation verify software behavior and API compatibility, but do not establish target scheduling latency, queue-overrun margins, or worst-case execution time.
 
 ### 6.3 FreeRTOS and core affinity
 
-FreeRTOS is the target RTOS. Core affinity, task priorities, stack sizes, watchdog ownership, and queue-to-task mapping must be selected only after inventorying ESP-IDF system tasks and measuring CPU load, latency, stack high-water marks, and worst-case execution time on the actual board. Do not hard-code a core-pinning policy from assumptions or copy one from PX4.
+FreeRTOS is the target RTOS. The current AppRuntime creates one runner per queue at priority 10 with configured stack sizes of 4096 bytes (6144 bytes for Comms). All runners currently use no fixed core affinity (-1); no Core 0/Core 1 placement is claimed. Final affinity, priorities and stack sizes must be based on an inventory of ESP-IDF system tasks and measurements of CPU load, latency, stack high-water marks and worst-case execution time on the actual board.
+
+The current ESP32-S3 runner registers with the Task Watchdog and feeds it while draining work and during bounded idle waits. The app_main supervisor also registers after boot and periodically reports runtime statistics. The configured runtime-statistics counter uses esp_timer at 1 MHz and 64-bit counters; the implementation estimates aggregate busy time for each core from its IDLE task. This is not a measurement of a specific control loop's CPU time. In particular, the T8.5 Core 1 control-loop CPU acceptance criterion remains unverified until the final task placement is measured on hardware.
 
 The high-resolution time source is monotonic microseconds (uint64_t), implemented for ESP-IDF with esp_timer_get_time(). FreeRTOS tick resolution must not substitute for high-resolution sample timestamps.
 
@@ -211,9 +213,9 @@ Sensor-failure behavior is specified separately in the Task List. It must not be
 
 ## 9. Board and hardware configuration
 
-The current board configuration directory is boards/esp32s3_n16r8/. The board listing referenced by the project identifies an ESP32-S3-WROOM-1 N8R2 variant (8 MB flash and 2 MB Quad-SPI PSRAM), but the physical module marking has not yet been confirmed. The repository configuration still selects N16R8 (16 MB flash and 8 MB Octal PSRAM).
+The current board configuration directory is boards/esp32s3_n16r8/. The referenced board listing identifies an ESP32-S3-WROOM-1 N8R2 variant (8 MB flash and 2 MB Quad-SPI PSRAM), but the physical module marking has not yet been confirmed. The current sdkconfig.defaults selects an 8 MB QIO flash profile and Quad-SPI PSRAM with capacity auto-detection; the directory name is retained for compatibility and is not proof of the installed module variant.
 
-**Do not flash the current N16R8 image to the reported N8R2 board.** Confirm the module marking, update the board configuration, and rebuild before target flashing.
+**Do not flash until the physical module marking, flash/PSRAM profile and board wiring have been confirmed.** A successful ESP-IDF cross-build does not verify the physical memory configuration.
 
 Documented wiring choices:
 
@@ -229,20 +231,27 @@ These are project wiring assignments, not proof that physical wiring has been me
 
 ## 10. Current implementation and known gaps
 
-This section prevents the target design from being mistaken for current firmware capability.
+This section distinguishes repository software integration from actual target/HIL readiness.
 
-At the current repository baseline:
+### 10.1 Implemented software integration
 
-- Portable platform contracts exist for time, GPIO, I2C, PWM, storage, RTOS, Wi-Fi transport, and logging.
-- Selected ESP32-S3 backends exist for GPIO, I2C, and NVS storage; HRT uses the ESP timer.
-- Portable source code and Host tests exist for middleware, drivers, sensors, estimation, controllers, allocator, link policy, Commander, and failsafe logic.
-- The uORB topic core and fixed-capacity WorkQueue are implemented as portable components, but the complete ESP-IDF task runner and runtime module graph are not wired into startup.
-- An ESP32-S3 PWM/ESC backend, Wi-Fi SoftAP/UDP transport integration, cryptographic session establishment, and complete watchdog/task supervision are not implemented.
-- The current main/app_main.cpp is a fail-closed diagnostic boot. It checks the chip and PSRAM, logs basic diagnostics, initializes NVS and I2C, and then leaves flight disabled. It does **not** initialize sensors, uORB, the estimator, controllers, the link, or ESC outputs.
-- The current EKF aid module does not yet include all planned vertical-aiding features such as delayed measurement replay and complete uORB/WorkQueue integration.
-- The physical board variant and its memory configuration remain a pre-flash gate.
+- Portable platform contracts exist for time, GPIO, I2C, PWM, storage, RTOS, Wi-Fi transport and logging.
+- ESP32-S3 backends exist for HRT, GPIO, I2C, NVS storage, FreeRTOS task/notification/semaphore operations, portMUX-backed ISR critical sections, LEDC PWM, and the DTLS transport server.
+- main/AppRuntime.cpp registers six WorkQueues, starts the corresponding FreeRTOS runners, initializes parameter NVS and the sensor bus, starts the four sensor work items and sensor-health monitor, then composes EKF, land detector, manual-control gate, Commander, FlightModeManager, Position/Attitude/Rate control and the internal control allocator.
+- Manual-control parameters MAN_DEAD, MAN_EXPO and MAN_SLEW are loaded from a versioned NVS registry. A schema mismatch applies and persists the defined defaults; any storage/validation error fails startup closed.
+- The WorkQueue runners and main supervisor register with the Task Watchdog. Runtime diagnostics collect task stack high-water marks and estimate aggregate busy time for Core 0 and Core 1 from FreeRTOS idle-task runtime counters. During teardown, runner tasks are joined in reverse startup order; a join timeout retains the runner's tracking state and sensor-driver resources rather than deinitializing hardware that a still-running task might access.
+- Host tests cover the application manual-control, vehicle-control-mode and internal allocator adapters, including stale data, conscious takeover, disarm reset, and fail-closed behavior for undefined Commander faults.
 
-Consequently, a successful Host build or unit-test run is evidence only for the tested portable code. It is not evidence of target integration, hardware correctness, safe actuator operation, or flight readiness.
+### 10.2 Deliberately disabled / not yet accepted
+
+- **Physical PWM/ESC outputs are not configured or started.** The LEDC backend and portable PwmOut driver exist, but no ESC frequency, disarmed pulse, idle/max pulse or electrical calibration has been approved. The internal allocator publishes only the ActuatorMotors topic; it does not write GPIO4–GPIO7.
+- **Wi-Fi/DTLS is not started from app_main.** The firmware DTLS server and Android transport client exist and passed Host/CI checks, but secure credential provisioning/storage and the application lifecycle composition are not complete. The SoftAP passphrase is not stored in the unencrypted parameter NVS namespace.
+- **Arm remains inhibited.** IMU calibration and barometer ground reference are not provisioned. The software must continue to reject Arm while required sensor/estimator health prerequisites are not met.
+- **Core affinity is not fixed.** WorkQueue runners use -1 affinity. Per-core runtime statistics are aggregate core-load estimates, not proof of the control loop's Core 1 CPU budget.
+- **The physical board variant remains unconfirmed.** The configured 8 MB/Quad PSRAM profile must be compared with the module marking before flashing.
+- **No physical HIL has been performed.** Sensor bus, electrical LED/ESC, SoftAP/DTLS/Android, failure-injection on the target, 30-minute dual-core stability, resource margins and telemetry display remain pending.
+
+Consequently, a successful Host build, sanitizer run or ESP-IDF cross-build is evidence only for the tested software and build configuration. It is not evidence of physical wiring, target timing, actuator safety, Wi-Fi interoperability or flight readiness. T8.5 remains open until its HIL criteria and user acceptance are satisfied.
 
 ## 11. Verification and safety gates
 
