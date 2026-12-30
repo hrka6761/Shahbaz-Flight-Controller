@@ -68,8 +68,7 @@ public:
 
         if (!input.valid || input.timestamp_sample == 0U ||
             input.timestamp_sample > now_us ||
-            (now_us - input.timestamp_sample) > config_.timeout_us ||
-            input.seq == 0U || input.seq <= last_seq_) {
+            (now_us - input.timestamp_sample) > config_.timeout_us) {
             return false;
         }
 
@@ -91,6 +90,15 @@ public:
             }
             awaiting_takeover_ = false;
             takeover_pending_seen_ = false;
+            // Sequence tracking belongs to the previous authenticated peer.
+            // A newly accepted owner starts with its own per-peer sequence space.
+            last_seq_ = 0U;
+            last_time_ = 0U;
+            last_ = msg::ManualControlSetpoint{};
+        }
+
+        if (input.seq == 0U || input.seq <= last_seq_) {
+            return false;
         }
 
         if (last_time_ != 0U && now_us < last_time_) {
