@@ -436,6 +436,7 @@ TEST(CommanderModule, PublishesHealthArmFailsafeAndTofHandoff)
     link_msg.timestamp = now;
     link_msg.timestamp_sample = now;
     link_msg.active_client_id = 7U;
+    link_msg.control_lease_generation = 1U;
     link_msg.connected = true;
     link_msg.heartbeat_valid = true;
     link_msg.signal_quality = msg::SignalQuality::Critical;
@@ -514,6 +515,7 @@ TEST(CommanderModule, PublishesHealthArmFailsafeAndTofHandoff)
     takeover_now = clock.now();
     link_msg.timestamp = link_msg.timestamp_sample = takeover_now;
     link_msg.active_client_id = 7U;
+    link_msg.control_lease_generation = 2U;
     link_msg.awaiting_takeover = false;
     link_msg.connected = true;
     link_msg.heartbeat_valid = true;
