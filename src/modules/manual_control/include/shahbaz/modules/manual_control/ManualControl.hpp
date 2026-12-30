@@ -32,6 +32,29 @@ public:
         last_.yaw = 0.0F;
     }
 
+    [[nodiscard]] bool set_config(const Config& config) noexcept
+    {
+        if (!std::isfinite(config.deadzone) || config.deadzone < 0.0F ||
+            config.deadzone >= 0.5F || !std::isfinite(config.expo) ||
+            config.expo < 0.0F || config.expo > 1.0F ||
+            !std::isfinite(config.slew_per_s) || config.slew_per_s <= 0.0F ||
+            config.timeout_us == 0U || config.link_status_timeout_us == 0U ||
+            config.link_loss_latch_us == 0U) {
+            return false;
+        }
+        config_ = config;
+        last_ = msg::ManualControlSetpoint{};
+        last_.roll = 0.0F;
+        last_.pitch = 0.0F;
+        last_.yaw = 0.0F;
+        last_seq_ = 0U;
+        last_lease_generation_ = 0U;
+        last_time_ = 0U;
+        awaiting_takeover_ = false;
+        takeover_pending_seen_ = false;
+        return true;
+    }
+
     [[nodiscard]] bool process(
         const msg::ManualControlInput& input,
         const msg::LinkStatus& link,
