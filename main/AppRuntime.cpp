@@ -129,6 +129,54 @@ AppRuntime::~AppRuntime()
     stop();
 }
 
+void AppRuntime::report_runtime_metrics() noexcept
+{
+    if (!started_) {
+        ESP_LOGW(kTag, "Runtime metrics unavailable before application startup");
+        return;
+    }
+
+    CpuLoadSample cpu{};
+    if (!runtime_metrics_.capture(cpu)) {
+        ESP_LOGW(kTag, "FreeRTOS runtime snapshot unavailable (task capacity or idle task missing)");
+        return;
+    }
+
+    if (cpu.valid) {
+        ESP_LOGI(kTag, "CPU busy: core0=%u%% core1=%u%% sample=%llu us",
+                 static_cast<unsigned>(cpu.core0_busy_percent),
+                 static_cast<unsigned>(cpu.core1_busy_percent),
+                 static_cast<unsigned long long>(cpu.interval_us));
+    } else {
+        ESP_LOGI(kTag, "CPU runtime baseline captured; next sample will report per-core load");
+    }
+
+    for (std::size_t i = 0U; i < runtime_metrics_.task_count(); ++i) {
+        const TaskStatus_t& task = runtime_metrics_.task(static_cast<UBaseType_t>(i));
+        ESP_LOGI(kTag, "Task %s stack minimum-free=%u bytes",
+                 task.pcTaskName != nullptr ? task.pcTaskName : "unknown",
+                 static_cast<unsigned>(task.usStackHighWaterMark));
+    }
+
+    for (const auto* const runner : runners_) {
+        if (runner == nullptr || !runner->running()) {
+            continue;
+        }
+        const std::uint32_t free_bytes = runner->stack_high_water_mark_bytes();
+        const std::uint32_t capacity_bytes = runner->stack_capacity_bytes();
+        const std::uint32_t margin_percent = runner->stack_margin_percent();
+        ESP_LOGI(kTag, "WorkQueue %s stack minimum-free=%u/%u bytes (%u%%)",
+                 runner->name(),
+                 static_cast<unsigned>(free_bytes),
+                 static_cast<unsigned>(capacity_bytes),
+                 static_cast<unsigned>(margin_percent));
+        if (margin_percent < 25U) {
+            ESP_LOGE(kTag, "WorkQueue %s stack margin is below the 25%% target",
+                     runner->name());
+        }
+    }
+}
+
 bool AppRuntime::register_queues() noexcept
 {
     if (queues_registered_) {
