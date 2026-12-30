@@ -17,7 +17,7 @@ constexpr std::uint32_t kStartupTimeoutUs = 1000000U;
 } // namespace
 
 AppRuntime::AppRuntime() noexcept
-    : i2c_queue_(i2c_queue_mutex_),
+    : i2c_queue_(i2c_queue_mutex_, &i2c_isr_critical_),
       estimator_queue_(estimator_queue_mutex_),
       rate_queue_(rate_queue_mutex_),
       flight_queue_(flight_queue_mutex_),
