@@ -9,7 +9,7 @@
 #include "gtest/gtest.h"
 #include "FlightTopics.hpp"
 #include "WifiTelemetryWorkItem.hpp"
-"WifiLinkTopicBridge.hpp"
+#include "WifiLinkTopicBridge.hpp"
 #include "fake_platform.hpp"
 
 namespace {
@@ -43,6 +43,26 @@ bool capture_message(void* context, const mavlink_message_t& message) noexcept
     return true;
 }
 
+struct PeerTelemetryCapture final {
+    std::array<std::uint32_t, 16U> peer_ids{};
+    std::array<std::uint32_t, 16U> message_ids{};
+    std::size_t count{0U};
+};
+
+bool capture_peer_telemetry(
+    void* context, const std::uint32_t peer_id,
+    const mavlink_message_t& message) noexcept
+{
+    auto* capture = static_cast<PeerTelemetryCapture*>(context);
+    if (capture == nullptr || capture->count >= capture->peer_ids.size()) {
+        return false;
+    }
+    capture->peer_ids[capture->count] = peer_id;
+    capture->message_ids[capture->count] = message.msgid;
+    ++capture->count;
+    return true;
+}
+
 bool contains_message(
     const TelemetryCapture& capture, const std::uint32_t message_id) noexcept
 {
@@ -70,17 +90,22 @@ msg::SensorCombined make_imu(const std::uint64_t timestamp)
     return imu;
 }
 
-TEST(WifiLinkTopicBridge, ObserverCannotKeepControllerLinkAlive)
+TEST(WifiLinkTopicBridge, ObserverCannotMaskOwnerAndRssiIsPeerScoped)
 {
     HostMutex topic_mutex;
     HostMutex callback_mutex;
     FlightTopics topics(topic_mutex, callback_mutex);
-    app::WifiLinkTopicBridge bridge(topics);
+    PeerTelemetryCapture telemetry_capture{};
+    app::WifiLinkTopicBridge bridge(
+        topics, &capture_peer_telemetry, &telemetry_capture);
     middleware::uorb::Subscription<msg::LinkStatus> subscription(topics.link_status);
 
     msg::LinkStatus owner{};
     owner.timestamp = 1000000U;
     owner.timestamp_sample = 1000000U;
+    owner.rssi_timestamp_sample = 995000U;
+    owner.rssi_dbm = -47;
+    owner.signal_quality = msg::SignalQuality::Good;
     owner.active_client_id = 11U;
     owner.connected = true;
     owner.heartbeat_valid = true;
@@ -91,14 +116,26 @@ TEST(WifiLinkTopicBridge, ObserverCannotKeepControllerLinkAlive)
     ASSERT_TRUE(subscription.update(observed));
     EXPECT_TRUE(observed.connected);
     EXPECT_EQ(observed.active_client_id, 11U);
+    ASSERT_EQ(telemetry_capture.count, 2U);
+    EXPECT_EQ(telemetry_capture.peer_ids[0U], 11U);
+    EXPECT_EQ(telemetry_capture.peer_ids[1U], 11U);
+    EXPECT_TRUE(telemetry_capture.message_ids[0U] == MAVLINK_MSG_ID_NAMED_VALUE_INT ||
+                telemetry_capture.message_ids[1U] == MAVLINK_MSG_ID_NAMED_VALUE_INT);
+    EXPECT_TRUE(telemetry_capture.message_ids[0U] == MAVLINK_MSG_ID_NAMED_VALUE_FLOAT ||
+                telemetry_capture.message_ids[1U] == MAVLINK_MSG_ID_NAMED_VALUE_FLOAT);
 
-    // WifiLink's observer status retains the current owner's ID but arrives
-    // under the observer's distinct authenticated peer token.
+    // Observer telemetry is routed only to peer 22. Its heartbeat must not
+    // refresh the shared controller LinkStatus owned by peer 11.
     msg::LinkStatus observer = owner;
     observer.timestamp = 1010000U;
     observer.timestamp_sample = 1010000U;
+    observer.rssi_timestamp_sample = 1005000U;
+    observer.rssi_dbm = -63;
     app::WifiLinkTopicBridge::publish_link_status(&bridge, 22U, observer);
     EXPECT_FALSE(subscription.update(observed));
+    ASSERT_EQ(telemetry_capture.count, 4U);
+    EXPECT_EQ(telemetry_capture.peer_ids[2U], 22U);
+    EXPECT_EQ(telemetry_capture.peer_ids[3U], 22U);
 
     msg::LinkStatus owner_lost{};
     owner_lost.timestamp = 2000000U;
@@ -118,6 +155,7 @@ TEST(WifiLinkTopicBridge, ObserverCannotKeepControllerLinkAlive)
     EXPECT_EQ(observed.rssi_dbm, 0);
     EXPECT_EQ(observed.rssi_timestamp_sample, 0U);
     EXPECT_EQ(observed.signal_quality, msg::SignalQuality::Unknown);
+    EXPECT_EQ(telemetry_capture.count, 4U);
 }
 
 TEST(WifiLinkTopicBridge, PublishesOnlyAuthenticatedAdapterInputs)

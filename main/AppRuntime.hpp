@@ -83,6 +83,9 @@ private:
     static void report_control_failure(void* context, bool failed, std::uint64_t now_us) noexcept;
     static bool queue_wifi_telemetry(
         void* context, const mavlink_message_t& message) noexcept;
+    static bool queue_wifi_peer_telemetry(
+        void* context, std::uint32_t peer_id,
+        const mavlink_message_t& message) noexcept;
     [[nodiscard]] esp_err_t load_parameters() noexcept;
     [[nodiscard]] bool stop_started_runners() noexcept;
 

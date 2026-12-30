@@ -43,7 +43,8 @@ AppRuntime::AppRuntime() noexcept
       hygrometer_driver_(i2c_bus_),
       status_leds_(gpio_),
       topics_(topic_data_mutex_, topic_callback_mutex_),
-      wifi_topic_bridge_(topics_),
+      wifi_topic_bridge_(
+          topics_, &AppRuntime::queue_wifi_peer_telemetry, this),
       dtls_server_(wifi_link_),
       wifi_telemetry_work_item_(
           comms_queue_, &clock_now, nullptr, wifi_telemetry_mutex_, topics_,
@@ -603,6 +604,15 @@ bool AppRuntime::queue_wifi_telemetry(
     auto* const runtime = static_cast<AppRuntime*>(context);
     return runtime != nullptr &&
         runtime->dtls_server_.broadcast_telemetry(message);
+}
+
+bool AppRuntime::queue_wifi_peer_telemetry(
+    void* context, const std::uint32_t peer_id,
+    const mavlink_message_t& message) noexcept
+{
+    auto* const runtime = static_cast<AppRuntime*>(context);
+    return runtime != nullptr &&
+        runtime->dtls_server_.send_telemetry_to_peer(peer_id, message);
 }
 
 } // namespace shahbaz::app

@@ -50,7 +50,6 @@ public:
           air_data_subscription_(topics.vehicle_air_data),
           distance_subscription_(topics.distance_sensor),
           hygrometer_subscription_(topics.sensor_hygrometer),
-          link_status_subscription_(topics.link_status),
           sender_(sender),
           sender_context_(sender_context),
           identity_(identity),
@@ -145,7 +144,6 @@ public:
         send_altitude(now_us);
         send_distance(now_us);
         send_hygrometer(now_us);
-        send_link_quality(now_us);
 
         schedule_next();
     }
@@ -157,7 +155,6 @@ private:
     static constexpr std::uint64_t kAltitudeIntervalUs = 40000ULL;
     static constexpr std::uint64_t kDistanceIntervalUs = 30000ULL;
     static constexpr std::uint64_t kHygrometerIntervalUs = 100000ULL;
-    static constexpr std::uint64_t kLinkIntervalUs = 100000ULL;
 
     static void increment_saturating(std::uint32_t& value) noexcept
     {
@@ -183,14 +180,12 @@ private:
         air_data_ = {};
         distance_ = {};
         hygrometer_ = {};
-        link_status_ = {};
         have_vehicle_status_ = false;
         have_imu_ = false;
         have_barometer_ = false;
         have_air_data_ = false;
         have_distance_ = false;
         have_hygrometer_ = false;
-        have_link_status_ = false;
         last_run_us_ = 0U;
         last_heartbeat_send_us_ = 0U;
         last_flight_time_send_us_ = 0U;
@@ -204,8 +199,6 @@ private:
         last_distance_sample_us_ = 0U;
         last_hygrometer_send_us_ = 0U;
         last_hygrometer_sample_us_ = 0U;
-        last_link_send_us_ = 0U;
-        last_rssi_sample_us_ = 0U;
         dropped_message_count_ = 0U;
         clock_error_count_ = 0U;
         scheduler_error_count_ = 0U;
@@ -224,8 +217,6 @@ private:
             distance_subscription_.update(distance_) || have_distance_;
         have_hygrometer_ =
             hygrometer_subscription_.update(hygrometer_) || have_hygrometer_;
-        have_link_status_ =
-            link_status_subscription_.update(link_status_) || have_link_status_;
     }
 
     void send_encoded(const bool encoded, const mavlink_message_t& message) noexcept
@@ -343,27 +334,6 @@ private:
         }
     }
 
-    void send_link_quality(const std::uint64_t now_us) noexcept
-    {
-        if (!have_link_status_ || link_status_.rssi_timestamp_sample == 0U ||
-            link_status_.rssi_timestamp_sample == last_rssi_sample_us_ ||
-            !interval_due(now_us, last_link_send_us_, kLinkIntervalUs)) {
-            return;
-        }
-        last_rssi_sample_us_ = link_status_.rssi_timestamp_sample;
-        mavlink_message_t quality{};
-        if (modules::wifi_link::MavlinkTelemetryEncoder::wifi_quality(
-                link_status_, now_us, identity_, quality, freshness_)) {
-            send_encoded(true, quality);
-        }
-        mavlink_message_t rssi{};
-        if (modules::wifi_link::MavlinkTelemetryEncoder::wifi_rssi(
-                link_status_, now_us, identity_, rssi, freshness_)) {
-            send_encoded(true, rssi);
-        }
-        last_link_send_us_ = now_us;
-    }
-
     void schedule_next() noexcept
     {
         if (ScheduleOnInterval(kRunIntervalUs) !=
@@ -383,7 +353,6 @@ private:
     middleware::uorb::Subscription<msg::VehicleAirData> air_data_subscription_;
     middleware::uorb::Subscription<msg::DistanceSensor> distance_subscription_;
     middleware::uorb::Subscription<msg::SensorHygrometer> hygrometer_subscription_;
-    middleware::uorb::Subscription<msg::LinkStatus> link_status_subscription_;
     Sender sender_{nullptr};
     void* sender_context_{nullptr};
     modules::wifi_link::MavlinkIdentity identity_{};
@@ -395,7 +364,6 @@ private:
     msg::VehicleAirData air_data_{};
     msg::DistanceSensor distance_{};
     msg::SensorHygrometer hygrometer_{};
-    msg::LinkStatus link_status_{};
 
     std::uint64_t last_run_us_{0U};
     std::uint64_t last_heartbeat_send_us_{0U};
@@ -410,8 +378,6 @@ private:
     std::uint64_t last_distance_sample_us_{0U};
     std::uint64_t last_hygrometer_send_us_{0U};
     std::uint64_t last_hygrometer_sample_us_{0U};
-    std::uint64_t last_link_send_us_{0U};
-    std::uint64_t last_rssi_sample_us_{0U};
     std::uint32_t dropped_message_count_{0U};
     std::uint32_t clock_error_count_{0U};
     std::uint32_t scheduler_error_count_{0U};
@@ -421,7 +387,6 @@ private:
     bool have_air_data_{false};
     bool have_distance_{false};
     bool have_hygrometer_{false};
-    bool have_link_status_{false};
     bool active_{false};
 };
 
