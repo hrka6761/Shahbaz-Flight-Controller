@@ -195,6 +195,7 @@ TEST(Commander, NewFlightResetsPreservedFlightTime)
     input.now = 1100U;
     input.landed = false;
     commander.tick(input);
+    ASSERT_TRUE(commander.request_auto_land(true));
     input.now = 2100U;
     input.landed = true;
     commander.tick(input);
