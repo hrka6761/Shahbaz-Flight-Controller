@@ -19,7 +19,13 @@ enum HealthFailure : std::uint16_t {
     VerticalEstimateInvalid = 1U << 4U,
     LinkUnauthenticated = 1U << 5U,
     HeartbeatMissing = 1U << 6U,
-    StaleData = 1U << 7U
+    StaleData = 1U << 7U,
+    ImuStale = 1U << 8U,
+    BarometerStale = 1U << 9U,
+    TofStale = 1U << 10U,
+    AttitudeStale = 1U << 11U,
+    VerticalEstimateStale = 1U << 12U,
+    LinkStale = 1U << 13U
 };
 
 struct HealthResult final {
@@ -54,23 +60,23 @@ public:
         HealthResult result{};
         check_sample(
             input.imu.valid, input.imu.timestamp_sample, now_us,
-            ImuInvalid, result);
+            ImuInvalid, ImuStale, result);
         check_sample(
             input.air.valid, input.air.timestamp_sample, now_us,
-            BarometerInvalid, result);
+            BarometerInvalid, BarometerStale, result);
         check_sample(
             input.tof.valid, input.tof.timestamp_sample, now_us,
-            TofInvalid, result);
+            TofInvalid, TofStale, result);
         check_sample(
             input.attitude.valid, input.attitude.timestamp_sample, now_us,
-            AttitudeInvalid, result);
+            AttitudeInvalid, AttitudeStale, result);
 
         if (!input.position.z_valid || !input.position.vz_valid) {
             result.failures |= VerticalEstimateInvalid;
         } else {
             check_sample(
                 true, input.position.timestamp_sample, now_us,
-                VerticalEstimateInvalid, result);
+                VerticalEstimateInvalid, VerticalEstimateStale, result);
         }
 
         check_link(input.link, now_us, result);
@@ -83,6 +89,7 @@ private:
         const std::uint64_t timestamp_sample,
         const std::uint64_t now_us,
         const HealthFailure failure,
+        const HealthFailure stale_failure,
         HealthResult& result) const noexcept
     {
         if (!valid) {
@@ -93,7 +100,7 @@ private:
         if (now_us == 0U || timestamp_sample == 0U ||
             timestamp_sample > now_us ||
             (now_us - timestamp_sample) > max_age_us_) {
-            result.failures |= StaleData;
+            result.failures |= static_cast<std::uint16_t>(StaleData | stale_failure);
         }
     }
 
@@ -117,7 +124,7 @@ private:
             (now_us - link.timestamp) > max_age_us_ ||
             link.timestamp_sample == 0U ||
             link.timestamp_sample > now_us) {
-            result.failures |= StaleData;
+            result.failures |= static_cast<std::uint16_t>(StaleData | LinkStale);
         }
     }
 
