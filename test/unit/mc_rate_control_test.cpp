@@ -395,10 +395,13 @@ TEST(RateControlTiming, ConcurrentSnapshotsRemainCoherentDuringRecording)
 {
     RateControlTiming timing{1000U};
     std::atomic<bool> writer_done{false};
+    std::atomic<bool> reader_ready{false};
     std::atomic<bool> invalid_snapshot{false};
+    std::atomic<std::uint32_t> snapshot_count{0U};
 
     std::thread reader([&]() {
         std::uint32_t previous_count = 0U;
+        reader_ready.store(true, std::memory_order_release);
         while (!writer_done.load(std::memory_order_acquire)) {
             const auto sample = timing.snapshot();
             if (!sample.valid || sample.sample_count < previous_count ||
@@ -406,20 +409,30 @@ TEST(RateControlTiming, ConcurrentSnapshotsRemainCoherentDuringRecording)
                 invalid_snapshot.store(true, std::memory_order_release);
             }
             previous_count = sample.sample_count;
+            snapshot_count.fetch_add(1U, std::memory_order_relaxed);
         }
     });
 
+    while (!reader_ready.load(std::memory_order_acquire) ||
+           snapshot_count.load(std::memory_order_relaxed) == 0U) {
+        std::this_thread::yield();
+    }
+
     std::uint64_t start_us = 100000U;
-    constexpr std::uint32_t kSamples = 50000U;
+    constexpr std::uint32_t kSamples = 100000U;
     for (std::uint32_t index = 0U; index < kSamples; ++index) {
         timing.record(start_us, start_us + 50U);
         start_us += 1000U;
+        if ((index & 0x7FU) == 0U) {
+            std::this_thread::yield();
+        }
     }
     writer_done.store(true, std::memory_order_release);
     reader.join();
 
     const auto sample = timing.snapshot();
     EXPECT_FALSE(invalid_snapshot.load(std::memory_order_acquire));
+    EXPECT_GT(snapshot_count.load(std::memory_order_relaxed), 0U);
     EXPECT_EQ(sample.sample_count, kSamples);
     EXPECT_TRUE(sample.period_valid);
     EXPECT_EQ(sample.last_period_us, 1000U);
