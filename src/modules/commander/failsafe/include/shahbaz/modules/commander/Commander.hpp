@@ -13,14 +13,7 @@
 
 namespace shahbaz::modules::commander {
 
-enum class FailsafeReason : std::uint8_t {
-    None,
-    CommunicationsLoss,
-    BarometerFailure,
-    TofFailure,
-    ImuFailure,
-    BarometerAndTofFailure
-};
+using FailsafeReason = msg::FailsafeReason;
 
 enum class FailsafeState : std::uint8_t {
     Normal,
