@@ -26,7 +26,13 @@ block the rate loop or mutate Commander state concurrently. The
 recipient should enqueue the event into the Commander context, not block the
 rate loop or mutate Commander state concurrently.
 
-## Output ownership
+## Output ownership## T9.1 timing instrumentation
+
+`RateControlTiming` records each newly consumed IMU-triggered `Run()` using the monotonic microsecond clock. It uses fixed storage and 32-bit lock-free atomics; the work item performs no logging, allocation, or mutex operation for the metrics. The low-rate supervisor reads a coherent snapshot every 10 seconds.
+
+The nominal period is 1000 us. Jitter is the maximum absolute deviation of consecutive work-item start intervals from that nominal period. Period overruns count intervals greater than 1000 us; execution overruns count work-item durations greater than 1000 us. The combined overrun counter counts a sample once if either event occurs. Clock regressions invalidate the affected interval and increment the clock-error counter. These measurements are only trustworthy on a correctly configured dual-core target and must be confirmed under the T9.1 physical Wi-Fi stress test.
+
+
 
 This module publishes `VehicleTorqueSetpoint` only. It deliberately
 does **not** publish `VehicleThrustSetpoint`: collective/vertical thrust

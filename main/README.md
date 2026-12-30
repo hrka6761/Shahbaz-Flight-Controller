@@ -17,10 +17,18 @@ All module objects and topic storage have static/fixed lifetime. Startup is fail
 - **PWM/ESC:** EspPwmTimer and PwmOut are not started or configured. ESC frequency, disarmed pulse and idle/max calibration are not guessed. No motor output is enabled.
 - **Wi-Fi/DTLS:** the DTLS server and Wi-Fi link are not started from app_main. Secure credential provisioning/storage and a validated composition/lifecycle adapter remain prerequisites. The SoftAP passphrase is not stored in the unencrypted parameter NVS namespace.
 - **Arm:** IMU calibration and the barometer ground reference are not provisioned. The firmware must continue to reject Arm while the sensor/estimator health prerequisites are not met.
-- **Core affinity:** WorkQueue tasks currently use no fixed core affinity (-1). Do not claim control-loop Core 1 CPU headroom or absence of network interference before measuring the final ESP-IDF task topology on the actual board.
+- **Core affinity (T9.1 software setup):** `wq_rate` is pinned to Core 1; I²C, estimator, flight, communications and system WorkQueues are pinned to Core 0. The ESP-IDF Wi-Fi task and LwIP TCP/IP task are configured for Core 0; the DTLS application worker is also created on Core 0 when provisioned and started. This configures the intended stress partition but does not prove that the measured target task topology or timing margin meets acceptance.
 - **Physical operation:** no ESP32-S3 board, sensor-bus, LED, ESC, Wi-Fi/Android or 30-minute bench test has been run as part of this software work.
 
 ## Verification
+## T9.1 rate-loop instrumentation
+
+The RateControl WorkItem records fixed-storage timing data only when it consumes a new IMU sample. The expected period is 1000 us (the configured MPU6050 sample rate). Jitter is the maximum absolute difference between consecutive RateControl Run() start times and that nominal period. A period overrun is a start interval greater than 1000 us; an execution overrun is a Run() duration greater than 1000 us. The combined overrun counter increments once per sample if either condition occurs.
+
+The 10-second supervisor report includes sample count, latest period, maximum jitter, maximum execution time, period/execution/combined overrun counts, monotonic-clock errors, per-core CPU busy time, task stack high-water marks and each sensor driver's I²C error count. These counters are cumulative from boot; use a clean boot for each baseline/stress trial.
+
+The DTLS server remains disabled until secure credential provisioning and T8.4/T8.5 integration are accepted. PWM/ESC remains disabled until measured ESC calibration is approved. T9.1 software tests do not bypass either gate and do not constitute a physical HIL pass.
+
 
 Latest verification on commit `e27c177c1ad681796aeda966844cb6fdd9756cfe` (GitHub Actions run [52747223109](https://github.com/hrka6761/Shahbaz-Flight-Controller/actions/runs/52747223109)): Host ASan/UBSan CTest **409/409 PASS**, Middleware TSan **41/41 PASS**, and ESP-IDF v5.4.4 ESP32-S3 build, output verification and firmware artifact upload **PASS**. These checks verify software compilation and host behavior only; they do not flash a board or prove physical HIL behavior.
 
