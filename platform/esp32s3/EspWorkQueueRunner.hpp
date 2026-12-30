@@ -36,7 +36,7 @@ public:
 
     ~EspWorkQueueRunner()
     {
-        if (running_.load(std::memory_order_acquire)) {
+        if (task_handle_ != nullptr) {
             (void)stop(1000000U);
         }
     }
