@@ -338,6 +338,7 @@ private:
             std::isfinite(manual_sample_.pitch) &&
             std::isfinite(manual_sample_.yaw) &&
             std::isfinite(manual_sample_.throttle) &&
+            manual_sample_.seq != 0U &&
             manual_sample_.roll >= -1.0F && manual_sample_.roll <= 1.0F &&
             manual_sample_.pitch >= -1.0F && manual_sample_.pitch <= 1.0F &&
             manual_sample_.yaw >= -1.0F && manual_sample_.yaw <= 1.0F &&
@@ -443,33 +444,6 @@ private:
             led_topic_.publish(commander_.led_control()) != 0U &&
             failsafe_flags_topic_.publish(flags) != 0U;
         last_update_valid_.store(ok, std::memory_order_release);
-    }
-
-    [[nodiscard]] static bool failsafe_input_sensor_valid(
-        const msg::SensorCombined& sample,
-        const std::uint64_t now_us,
-        const std::uint64_t age_us) noexcept
-    {
-        return fresh(sample.valid, sample.timestamp, sample.timestamp_sample,
-                     now_us, age_us);
-    }
-
-    [[nodiscard]] static bool failsafe_input_sensor_valid(
-        const msg::VehicleAirData& sample,
-        const std::uint64_t now_us,
-        const std::uint64_t age_us) noexcept
-    {
-        return fresh(sample.valid, sample.timestamp, sample.timestamp_sample,
-                     now_us, age_us);
-    }
-
-    [[nodiscard]] static bool failsafe_input_sensor_valid(
-        const msg::DistanceSensor& sample,
-        const std::uint64_t now_us,
-        const std::uint64_t age_us) noexcept
-    {
-        return fresh(sample.valid, sample.timestamp, sample.timestamp_sample,
-                     now_us, age_us);
     }
 
     void schedule_next() noexcept
