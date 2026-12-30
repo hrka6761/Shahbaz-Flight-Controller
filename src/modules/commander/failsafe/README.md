@@ -10,10 +10,10 @@ A missing valid GCS heartbeat for **more than 3 seconds** enters `CommsLostHold`
 - **MS5611 invalid:** immediately enter the emergency descent path, independently of the communications timer. Until a fresh, finite ToF sample in the configured 0.03–2.0 m software range is available, expose a NED-down `+0.3 m/s` vertical-speed setpoint. This is a target, not a measured or guaranteed descent rate.
 - **Fresh valid ToF after barometer failure:** enter `TofFinalLand` and expose the accepted range sample for the final-landing controller. Stale, future-dated, non-finite or out-of-range ToF samples are never exposed. If ToF becomes stale again while the barometer remains failed, return to the open-loop descent-setpoint stage.
 - **MPU6050 invalid:** enter `CriticalUndefined`. The v1 policy does not infer a safe automatic motor action or force an immediate four-motor cut.
-- **Simultaneous MS5611 and VL53L0X failure:** remains `CriticalUndefined`; this combination is outside the v1 automatic-response envelope.
+- **VL53L0X unavailable or stale during barometer failure:** remain in the +0.3 m/s NED-down descent-setpoint stage; never consume the stale range. Only a fresh, valid in-range ToF sample advances to final landing. This setpoint is not proof of safe physical descent and requires HIL validation.
 - **SHT30 failure:** not an input to Commander control policy and does not change flight control.
 
-The output also carries an independent reason code: `CommunicationsLoss`, `BarometerFailure`, `TofFailure`, `ImuFailure`, or `BarometerAndTofFailure`; a ToF-only fault with a healthy barometer is reported without initiating landing. The +0.3 m/s value is only a setpoint. The software range bounds are provisional and require T4.3/HIL confirmation; neither the range nor the setpoint is evidence of physical descent performance.
+The output also carries an independent reason code: `CommunicationsLoss`, `BarometerFailure`, `TofFailure`, `ImuFailure`, or `BarometerFailure`; a ToF-only fault with a healthy barometer is reported without initiating landing. The +0.3 m/s value is only a setpoint. The software range bounds are provisional and require T4.3/HIL confirmation; neither the range nor the setpoint is evidence of physical descent performance.
 
 ## Commander lifecycle
 
