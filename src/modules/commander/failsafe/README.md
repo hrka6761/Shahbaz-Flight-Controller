@@ -13,7 +13,7 @@ A missing valid GCS heartbeat for **more than 3 seconds** enters `CommsLostHold`
 - **Simultaneous MS5611 and VL53L0X failure:** remains `CriticalUndefined`; this combination is outside the v1 automatic-response envelope.
 - **SHT30 failure:** not an input to Commander control policy and does not change flight control.
 
-The +0.3 m/s value is only a setpoint. The software range bounds are provisional and require T4.3/HIL confirmation; neither the range nor the setpoint is evidence of physical descent performance.
+The output also carries an independent reason code: `CommunicationsLoss`, `BarometerFailure`, `TofFailure`, `ImuFailure`, or `BarometerAndTofFailure`; a ToF-only fault with a healthy barometer is reported without initiating landing. The +0.3 m/s value is only a setpoint. The software range bounds are provisional and require T4.3/HIL confirmation; neither the range nor the setpoint is evidence of physical descent performance.
 
 ## Commander lifecycle
 
