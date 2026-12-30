@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 #include "FlightTopics.hpp"
@@ -22,6 +23,9 @@ class WifiLinkTopicBridge final {
 public:
     using PeerSender = bool (*)(
         void*, std::uint32_t, const mavlink_message_t&) noexcept;
+
+    static constexpr std::size_t kMaxPeerSessions = 2U;
+    static constexpr std::uint64_t kPeerTelemetryRetryIntervalUs = 100000ULL;
 
     explicit WifiLinkTopicBridge(
         FlightTopics& topics,
@@ -89,24 +93,99 @@ public:
     }
 
 private:
+    struct PeerSignalState final {
+        std::uint32_t peer_id{0U};
+        std::uint64_t last_sample_us{0U};
+        std::uint64_t last_attempt_us{0U};
+    };
+
+    [[nodiscard]] PeerSignalState* find_peer_state(
+        const std::uint32_t peer_id) noexcept
+    {
+        for (auto& state : peer_states_) {
+            if (state.peer_id == peer_id) {
+                return &state;
+            }
+        }
+        for (auto& state : peer_states_) {
+            if (state.peer_id == 0U) {
+                state = PeerSignalState{};
+                state.peer_id = peer_id;
+                return &state;
+            }
+        }
+        // WifiLink/DTLS limit the runtime to two peers. If a disconnect
+        // callback was lost, reuse the least recently attempted slot.
+        PeerSignalState* oldest = &peer_states_[0U];
+        for (auto& state : peer_states_) {
+            if (state.last_attempt_us < oldest->last_attempt_us) {
+                oldest = &state;
+            }
+        }
+        *oldest = PeerSignalState{};
+        oldest->peer_id = peer_id;
+        return oldest;
+    }
+
+    void release_peer_state(const std::uint32_t peer_id) noexcept
+    {
+        for (auto& state : peer_states_) {
+            if (state.peer_id == peer_id) {
+                state = PeerSignalState{};
+                return;
+            }
+        }
+    }
+
     void send_peer_signal_quality(
         const std::uint32_t peer_id,
-        const msg::LinkStatus& status) const noexcept
+        const msg::LinkStatus& status) noexcept
     {
-        if (peer_sender_ == nullptr || peer_id == 0U) {
+        if (peer_id == 0U || peer_sender_ == nullptr) {
             return;
         }
+        if (!status.valid || !status.connected || !status.heartbeat_valid) {
+            release_peer_state(peer_id);
+            return;
+        }
+        if (status.rssi_timestamp_sample == 0U) {
+            return;
+        }
+
+        PeerSignalState* const state = find_peer_state(peer_id);
+        const bool new_sample =
+            status.rssi_timestamp_sample != state->last_sample_us;
+        const bool retry_due =
+            status.timestamp < state->last_attempt_us ||
+            status.timestamp - state->last_attempt_us >= kPeerTelemetryRetryIntervalUs;
+        if (!new_sample && !retry_due) {
+            return;
+        }
+
+        state->last_attempt_us = status.timestamp;
+        bool encoded_any = false;
+        bool all_queued = true;
 
         mavlink_message_t quality{};
         if (modules::wifi_link::MavlinkTelemetryEncoder::wifi_quality(
                 status, status.timestamp, identity_, quality, freshness_)) {
-            (void)peer_sender_(peer_sender_context_, peer_id, quality);
+            encoded_any = true;
+            all_queued = peer_sender_(
+                peer_sender_context_, peer_id, quality) && all_queued;
         }
 
         mavlink_message_t rssi{};
         if (modules::wifi_link::MavlinkTelemetryEncoder::wifi_rssi(
                 status, status.timestamp, identity_, rssi, freshness_)) {
-            (void)peer_sender_(peer_sender_context_, peer_id, rssi);
+            encoded_any = true;
+            all_queued = peer_sender_(
+                peer_sender_context_, peer_id, rssi) && all_queued;
+        }
+
+        // Retry transient queue pressure on a bounded cadence. Invalid/stale
+        // samples are consumed but never exposed as live telemetry.
+        if (!encoded_any || all_queued) {
+            state->last_sample_us = status.rssi_timestamp_sample;
         }
     }
 
@@ -115,6 +194,7 @@ private:
     void* peer_sender_context_{nullptr};
     modules::wifi_link::MavlinkIdentity identity_{};
     modules::wifi_link::TelemetryFreshnessConfig freshness_{};
+    std::array<PeerSignalState, kMaxPeerSessions> peer_states_{};
 };
 
 } // namespace shahbaz::app

@@ -136,6 +136,17 @@ TEST(WifiLinkTopicBridge, ObserverCannotMaskOwnerAndRssiIsPeerScoped)
     ASSERT_EQ(telemetry_capture.count, 4U);
     EXPECT_EQ(telemetry_capture.peer_ids[2U], 22U);
     EXPECT_EQ(telemetry_capture.peer_ids[3U], 22U);
+    // WifiLink publishes status more frequently than the RSSI measurement
+    // changes. The same sample must not fill the DTLS queue repeatedly.
+    observer.timestamp = 1020000U;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 22U, observer);
+    EXPECT_EQ(telemetry_capture.count, 4U);
+    observer.timestamp = 1110000U;
+    observer.rssi_timestamp_sample = 1105000U;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 22U, observer);
+    ASSERT_EQ(telemetry_capture.count, 6U);
+    EXPECT_EQ(telemetry_capture.peer_ids[4U], 22U);
+    EXPECT_EQ(telemetry_capture.peer_ids[5U], 22U);
 
     msg::LinkStatus owner_lost{};
     owner_lost.timestamp = 2000000U;
