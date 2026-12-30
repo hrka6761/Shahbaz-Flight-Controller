@@ -18,6 +18,7 @@
 #include "ControlAllocatorWorkItem.hpp"
 #include "ManualControlWorkItem.hpp"
 #include "VehicleControlModeWorkItem.hpp"
+#include "shahbaz/middleware/parameters/ParameterRegistry.hpp"
 #include "shahbaz/modules/commander/CommanderModule.hpp"
 #include "shahbaz/modules/ekf/EkfModule.hpp"
 #include "shahbaz/modules/flight_mode_manager/FlightModeManagerModule.hpp"
@@ -68,12 +69,15 @@ private:
     void stop_sensor_workers() noexcept;
     void stop_modules() noexcept;
     static void report_control_failure(void* context, bool failed, std::uint64_t now_us) noexcept;
+    [[nodiscard]] esp_err_t load_parameters() noexcept;
     void stop_started_runners() noexcept;
 
     esp32s3::EspRtos rtos_{};
 
     esp32s3::EspMutex topic_data_mutex_{};
     esp32s3::EspMutex topic_callback_mutex_{};
+    esp32s3::EspMutex parameter_state_mutex_{};
+    esp32s3::EspMutex parameter_update_mutex_{};
 
     esp32s3::EspMutex i2c_queue_mutex_{};
     esp32s3::EspMutex estimator_queue_mutex_{};
@@ -110,6 +114,10 @@ private:
     drivers::lights::StatusLeds status_leds_;
     FlightTopics topics_;
     SensorIngress sensor_ingress_;
+    middleware::parameters::ParameterRegistry<8U> parameter_registry_;
+    middleware::parameters::ParamFloat manual_deadzone_parameter_{};
+    middleware::parameters::ParamFloat manual_expo_parameter_{};
+    middleware::parameters::ParamFloat manual_slew_parameter_{};
 
     modules::flight_mode_manager::FlightModeManagerModuleConfig flight_mode_config_{};
     modules::mc_rate_control::RateControlModule::RuntimeConfig rate_control_config_{};
@@ -140,6 +148,7 @@ private:
     bool platform_ready_{false};
     bool imu_initialized_{false};
     bool sensors_started_{false};
+    bool parameters_defined_{false};
     bool manual_control_started_{false};
     bool ekf_started_{false};
     bool land_detector_started_{false};
