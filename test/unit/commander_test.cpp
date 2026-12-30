@@ -102,7 +102,7 @@ TEST(CommanderFailsafe, TofFailureWithHealthyBarometerDoesNotInitiateLanding)
     EXPECT_FALSE(output.tof_used);
 }
 
-TEST(CommanderFailsafe, SimultaneousBarometerAndTofFailureIsUndefined)
+TEST(CommanderFailsafe, BarometerFailureUsesDescentSetpointUntilTofIsUsable)
 {
     FailsafeMachine failsafe;
     FailsafeInput input{};
@@ -111,11 +111,11 @@ TEST(CommanderFailsafe, SimultaneousBarometerAndTofFailureIsUndefined)
     input.tof_valid = false;
 
     const auto output = failsafe.update(input);
-    EXPECT_EQ(output.state, FailsafeState::CriticalUndefined);
-    EXPECT_EQ(output.reason, FailsafeReason::BarometerAndTofFailure);
+    EXPECT_EQ(output.state, FailsafeState::BaroFailureDescend);
+    EXPECT_EQ(output.reason, FailsafeReason::BarometerFailure);
     EXPECT_TRUE(output.sensor_fault);
     EXPECT_FALSE(output.tof_used);
-    EXPECT_FLOAT_EQ(output.vertical_speed_setpoint, 0.0F);
+    EXPECT_FLOAT_EQ(output.vertical_speed_setpoint, 0.3F);
 }
 
 TEST(CommanderFailsafe, ImuFailureDoesNotAssumeImmediateMotorCut)
