@@ -1,3 +1,4 @@
+#include <cmath>
 #include <gtest/gtest.h>
 
 #include "shahbaz/modules/manual_control/ManualControl.hpp"
@@ -191,4 +192,17 @@ TEST(ManualControl, NewOwnerStartsWithIndependentSequenceWindow)
     EXPECT_TRUE(control.process(first_new_command, new_owner, 140U, output));
     EXPECT_TRUE(output.valid);
     EXPECT_EQ(output.seq, 1U);
+}
+
+TEST(ManualControl, FirstNonzeroCommandStartsFromNeutralSlewState)
+{
+    ManualControl control;
+    LinkStatus link = connected_link(100U);
+    ManualControlInput input = command(1U, 100U, 1.0F);
+    ManualControlSetpoint output{};
+
+    ASSERT_TRUE(control.process(input, link, 110U, output));
+    EXPECT_TRUE(output.valid);
+    EXPECT_TRUE(std::isfinite(output.roll));
+    EXPECT_NEAR(output.roll, 0.08F, 1.0e-6F);
 }
