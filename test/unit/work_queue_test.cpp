@@ -448,8 +448,9 @@ TEST(ModuleBase, EnforcesLifecycleAndAllowsRetryAfterStartFailure)
 TEST(WorkQueue, IsrScheduleUsesAtomicPathAndCoalescesRepeatedEvents)
 {
     shahbaz::test::HostMutex mutex;
+    shahbaz::test::HostIsrCriticalSection isr_critical;
     shahbaz::test::FakeClock clock;
-    WorkQueue queue{mutex};
+    WorkQueue queue{mutex, &isr_critical};
     shahbaz::test::HostTaskNotify wakeup;
     Probe item{queue, clock};
 
@@ -469,8 +470,9 @@ TEST(WorkQueue, IsrScheduleUsesAtomicPathAndCoalescesRepeatedEvents)
 TEST(WorkQueue, ClearRemovesPendingIsrSchedule)
 {
     shahbaz::test::HostMutex mutex;
+    shahbaz::test::HostIsrCriticalSection isr_critical;
     shahbaz::test::FakeClock clock;
-    WorkQueue queue{mutex};
+    WorkQueue queue{mutex, &isr_critical};
     shahbaz::test::HostTaskNotify wakeup;
     Probe item{queue, clock};
 
@@ -484,7 +486,8 @@ TEST(WorkQueue, ClearRemovesPendingIsrSchedule)
 TEST(WorkQueueRunner, WakesForIsrScheduledWork)
 {
     shahbaz::test::HostMutex mutex;
-    WorkQueue queue{mutex};
+    shahbaz::test::HostIsrCriticalSection isr_critical;
+    WorkQueue queue{mutex, &isr_critical};
     shahbaz::test::HostTaskNotify wakeup;
     shahbaz::test::HostBinarySemaphore stopped;
     shahbaz::middleware::work_queue::WorkQueueRunner runner{
@@ -519,8 +522,9 @@ TEST(WorkQueueRunner, WakesForIsrScheduledWork)
 TEST(WorkQueue, IsrNotificationFailureLeavesWorkForPeriodicFallback)
 {
     shahbaz::test::HostMutex mutex;
+    shahbaz::test::HostIsrCriticalSection isr_critical;
     shahbaz::test::FakeClock clock;
-    WorkQueue queue{mutex};
+    WorkQueue queue{mutex, &isr_critical};
     OneShotFailNotify wakeup;
     Probe item{queue, clock};
 
