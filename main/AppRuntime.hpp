@@ -72,7 +72,7 @@ private:
     void stop_modules() noexcept;
     static void report_control_failure(void* context, bool failed, std::uint64_t now_us) noexcept;
     [[nodiscard]] esp_err_t load_parameters() noexcept;
-    void stop_started_runners() noexcept;
+    [[nodiscard]] bool stop_started_runners() noexcept;
 
     esp32s3::EspRtos rtos_{};
 
