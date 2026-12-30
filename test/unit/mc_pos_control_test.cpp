@@ -93,6 +93,79 @@ float magnitude(const VehicleThrustSetpoint& p) noexcept {
 }
 } // namespace
 
+TEST(PositionControlFailsafePolicy, BarometerFailureUsesCommanderDescentSetpoint)
+{
+    FailsafeFlags flags{};
+    flags.timestamp = flags.timestamp_sample = 100U;
+    flags.valid = true;
+    flags.reason = shahbaz::msg::FailsafeReason::BarometerFailure;
+    flags.emergency_descent = true;
+    flags.vertical_speed_setpoint_m_s = 0.3F;
+
+    VehicleLocalPosition position{};
+    position.valid = position.z_valid = position.vz_valid = true;
+    position.timestamp = position.timestamp_sample = 100U;
+    position.z_m = 1.0F;
+    position.vz_m_s = 0.0F;
+    // ToF is intentionally unavailable during the first descent phase.
+    position.hagl_valid = false;
+
+    float z_setpoint = 0.0F;
+    float vertical_speed_setpoint = 0.0F;
+    ASSERT_TRUE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+    EXPECT_TRUE(std::isnan(z_setpoint));
+    EXPECT_FLOAT_EQ(vertical_speed_setpoint, 0.3F);
+}
+
+TEST(PositionControlFailsafePolicy, ToFFinalLandingRequiresValidRangeAndHagl)
+{
+    FailsafeFlags flags{};
+    flags.valid = true;
+    flags.reason = shahbaz::msg::FailsafeReason::BarometerFailure;
+    flags.tof_final_land = true;
+    flags.tof_distance_m = 1.1F;
+
+    VehicleLocalPosition position{};
+    position.hagl_valid = true;
+    position.hagl_m = 1.1F;
+
+    float z_setpoint = shahbaz::msg::kInvalidFloat;
+    float vertical_speed_setpoint = 0.25F;
+    EXPECT_TRUE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+    EXPECT_TRUE(std::isnan(z_setpoint));
+    EXPECT_FLOAT_EQ(vertical_speed_setpoint, 0.25F);
+
+    position.hagl_valid = false;
+    EXPECT_FALSE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+    position.hagl_valid = true;
+    flags.tof_distance_m = 2.5F;
+    EXPECT_FALSE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+}
+
+TEST(PositionControlFailsafePolicy, UndefinedDualAltitudeFailureAndControlFaultFailClosed)
+{
+    FailsafeFlags flags{};
+    flags.valid = true;
+    VehicleLocalPosition position{};
+    float z_setpoint = 0.0F;
+    float vertical_speed_setpoint = 0.0F;
+
+    flags.reason = shahbaz::msg::FailsafeReason::BarometerAndTofFailure;
+    EXPECT_FALSE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+
+    flags.reason = shahbaz::msg::FailsafeReason::BarometerFailure;
+    flags.control_failure = true;
+    flags.emergency_descent = true;
+    flags.vertical_speed_setpoint_m_s = 0.3F;
+    EXPECT_FALSE(PositionControlModule::apply_failsafe_override(
+        flags, position, z_setpoint, vertical_speed_setpoint));
+}
+
 TEST(ControlMath, LimitTiltPreservesMagnitudeAndClampsDirection) {
     Vector3f v{2,0,-1}; const float n=v.norm();
     ASSERT_TRUE(ControlMath::limitTilt(v,.5F));
