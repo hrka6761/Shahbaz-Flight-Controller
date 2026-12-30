@@ -821,7 +821,10 @@
     - اشتراک روی `VehicleLandDetected`: پس از `landed == true` در مد `AUTO_LAND` یا `FAILSAFE_LAND`، ارسال فوری دستور `DISARM` به `ActuatorArmed`.
     - محاسبهٔ مدت پرواز (`flight_time_ms`) از لبهٔ تشخیص ترک زمین (`armed == true` و گذار `landed: true -> false`) تا تشخیص فرود مجدد/Disarm؛ زمان انتظار روی زمین پس از Arm در مدت پرواز شمرده نشود. مقدار نهایی پس از فرود برای نمایش حفظ و در شروع پرواز بعدی صفر شود.
     - انتشار `LedControl` بر پایه `LinkStatus` و `VehicleStatus`.
-- **محدوده تغییرات:** `src/modules/commander/`, `src/modules/commander/failsafe/`, `test/unit/`.
+    - آداپتور `CommanderModule.hpp` در WorkQueue، ورودی‌های uORB حسگر/لینک/فرمان/`VehicleLandDetected` را با freshness و مالکیت فعال اعتبارسنجی کند و `VehicleStatus`، `ActuatorArmed`، `LedControl` و `FailsafeFlags` را منتشر کند.
+    - `FailsafeFlags` علت مستقل، setpoint نزول اضطراری NED-down و داده ToF مرحله فرود نهایی را حمل کند تا T8.5 آن را به Position/Landing controller متصل کند.
+    - `LinkStatus.control_lease_generation` با هر lease جدید افزایش یابد تا ManualControl و Commander پنجره replay را حتی هنگام reconnect با همان client ID بازنشانی کنند.
+- **محدوده تغییرات:** `src/modules/commander/`, `src/modules/commander/failsafe/`, `src/modules/wifi_link/`, `src/modules/manual_control/`, `msg/`, `test/unit/`.
 - **وابستگی‌ها:** `T2.1`, `T4.6`, `T5.4`, `T6.4`, `T7.2`, `T7.3`.
 - **روش TDD:**
   - *تست‌های اولیه (مبتنی بر `FakeClock` مطابق الگوی `failsafe_test.cpp` در PX4):*
