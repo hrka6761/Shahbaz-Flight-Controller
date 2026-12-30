@@ -259,6 +259,36 @@ TEST(WifiLink, RequiresFreshHeartbeatAndExplicitClaimBeforeControl)
     EXPECT_FALSE(link.awaiting_takeover());
 }
 
+TEST(WifiLink, ControlLeaseGenerationChangesOnlyForNewGrantedLease)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+    receive(link, 10U, make_claim(), 1000100U, callbacks);
+    auto status = link.link_status(10U, 1000200U);
+    ASSERT_TRUE(status.valid);
+    EXPECT_EQ(status.control_lease_generation, 1U);
+
+    // Repeating the claim while still owner does not create a new lease.
+    receive(link, 10U, make_claim(), 1000300U, callbacks);
+    status = link.link_status(10U, 1000400U);
+    EXPECT_EQ(status.control_lease_generation, 1U);
+
+    link.transport_closed(10U, 1000500U, callbacks);
+    EXPECT_TRUE(link.awaiting_takeover());
+
+    // A reconnect reusing the same peer ID still receives a new generation.
+    receive(link, 10U, make_heartbeat(), 1000600U, callbacks);
+    receive(link, 10U, make_claim(), 1000700U, callbacks);
+    status = link.link_status(10U, 1000800U);
+    EXPECT_TRUE(status.valid);
+    EXPECT_EQ(status.active_client_id, 10U);
+    EXPECT_FALSE(status.awaiting_takeover);
+    EXPECT_EQ(status.control_lease_generation, 2U);
+}
+
 TEST(WifiLink, BindsMavlinkSourceIdentityToAuthenticatedDtlsPeer)
 {
     auto link = make_link();
