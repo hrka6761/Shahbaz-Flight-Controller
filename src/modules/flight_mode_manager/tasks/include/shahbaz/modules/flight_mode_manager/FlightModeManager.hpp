@@ -419,6 +419,17 @@ public:
             return {};
         }
 
+        // If Commander reports a fault for which v1 has no defined
+        // navigation response (for example an IMU failure), do not continue
+        // executing cached/manual tasks. Only the explicit communications
+        // hold and landing states have defined controller trajectories.
+        if (input.status.failsafe &&
+            input.status.nav_state != msg::NavState::CommsLostHold &&
+            input.status.nav_state != msg::NavState::Landing) {
+            reset();
+            return {};
+        }
+
         // Commander is the authority for the 3 s and 5 min failsafe timers.
         if (input.status.nav_state == msg::NavState::CommsLostHold &&
             input.status.failsafe) {
