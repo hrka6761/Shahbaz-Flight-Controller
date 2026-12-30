@@ -539,7 +539,7 @@ private:
     middleware::uorb::Topic<msg::VehicleTorqueSetpoint>& torque_topic_;
     RuntimeConfig config_{};
     RateControlCore core_{};
-    RateControlTiming timing_{};
+    RateControlTiming timing_;
     FaultReporter fault_reporter_{nullptr};
     void* fault_context_{nullptr};
 

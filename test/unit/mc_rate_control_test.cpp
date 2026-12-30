@@ -33,6 +33,7 @@ using shahbaz::modules::mc_rate_control::RateControlModule;
 using shahbaz::platform::hrt_abstime;
 using shahbaz::test::FakeClock;
 using shahbaz::test::HostMutex;
+using shahbaz::test::HostIsrCriticalSection;
 using shahbaz::middleware::uorb::Topic;
 using shahbaz::middleware::work_queue::WorkQueue;
 using shahbaz::middleware::work_queue::WorkQueueStatus;
