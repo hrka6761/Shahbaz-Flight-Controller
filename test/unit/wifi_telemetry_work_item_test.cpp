@@ -148,7 +148,6 @@ TEST(WifiLinkTopicBridge, ObserverCannotMaskOwnerAndRssiIsPeerScoped)
 
     owner.timestamp = 1030000U;
     owner.timestamp_sample = 1030000U;
-    owner.rssi_timestamp_sample = 1025000U;
     app::WifiLinkTopicBridge::publish_link_status(&bridge, 11U, owner);
     ASSERT_TRUE(subscription.update(observed));
     EXPECT_TRUE(observed.connected);
@@ -186,7 +185,7 @@ TEST(WifiLinkTopicBridge, ObserverCannotMaskOwnerAndRssiIsPeerScoped)
     EXPECT_EQ(observed.rssi_dbm, 0);
     EXPECT_EQ(observed.rssi_timestamp_sample, 0U);
     EXPECT_EQ(observed.signal_quality, msg::SignalQuality::Unknown);
-    EXPECT_EQ(telemetry_capture.count, 4U);
+    EXPECT_EQ(telemetry_capture.count, 6U);
 }
 
 TEST(WifiLinkTopicBridge, PublishesOnlyAuthenticatedAdapterInputs)
