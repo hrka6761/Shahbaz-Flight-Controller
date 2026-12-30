@@ -62,6 +62,16 @@ public:
             link_callback_.status() == middleware::uorb::TopicStatus::Ok;
     }
 
+    /** @brief Apply validated NVS parameters before this work item is started. */
+    [[nodiscard]] bool configure(
+        const modules::manual_control::Config& config) noexcept
+    {
+        if (active_.load(std::memory_order_acquire)) {
+            return false;
+        }
+        return controller_.set_config(config);
+    }
+
     [[nodiscard]] middleware::work_queue::WorkQueueStatus start() noexcept
     {
         if (!ready()) {
