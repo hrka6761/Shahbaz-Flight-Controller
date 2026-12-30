@@ -85,17 +85,30 @@ public:
             return false;
         }
 
-        // WifiLink clears LinkStatus.awaiting_takeover only after its explicit
-        // MAV_CMD_USER_1 ownership claim is accepted. Require that pending state
-        // to have been observed before accepting the new owner's fresh command.
-        if (awaiting_takeover_) {
+        // WifiLink increments this generation only after an explicit,
+        // accepted control-lease claim. It is authoritative even if a brief
+        // awaiting_takeover snapshot was coalesced before this module ran.
+        const bool new_control_lease =
+            link.control_lease_generation != 0U &&
+            link.control_lease_generation != last_lease_generation_;
+        if (new_control_lease) {
+            last_lease_generation_ = link.control_lease_generation;
+            last_seq_ = 0U;
+            last_time_ = 0U;
+            last_ = msg::ManualControlSetpoint{};
+            last_.roll = 0.0F;
+            last_.pitch = 0.0F;
+            last_.yaw = 0.0F;
+            awaiting_takeover_ = false;
+            takeover_pending_seen_ = false;
+        } else if (awaiting_takeover_) {
+            // Compatibility fallback for Host fixtures without a lease
+            // generation: require the observed pending -> accepted transition.
             if (!takeover_pending_seen_) {
                 return false;
             }
             awaiting_takeover_ = false;
             takeover_pending_seen_ = false;
-            // Sequence tracking belongs to the previous authenticated peer.
-            // A newly accepted owner starts with its own per-peer sequence space.
             last_seq_ = 0U;
             last_time_ = 0U;
             last_ = msg::ManualControlSetpoint{};
@@ -178,6 +191,7 @@ private:
     Config config_{};
     msg::ManualControlSetpoint last_{};
     std::uint32_t last_seq_{0U};
+    std::uint32_t last_lease_generation_{0U};
     std::uint64_t last_time_{0U};
     bool awaiting_takeover_{false};
     bool takeover_pending_seen_{false};
