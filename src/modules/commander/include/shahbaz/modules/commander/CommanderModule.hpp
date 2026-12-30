@@ -198,7 +198,9 @@ public:
         health_input.link.connected = owner_link && link_sample_.connected;
         health_input.link.heartbeat_valid =
             owner_link && link_sample_.heartbeat_valid;
-        health_input.link.timestamp_sample = last_owner_heartbeat_us_;
+        health_input.link.timestamp_sample = owner_link
+            ? link_sample_.timestamp_sample
+            : last_owner_heartbeat_us_;
         const HealthResult health = health_checks_.evaluate(health_input, now_us);
 
         process_command(now_us, health, link_fresh);
@@ -208,6 +210,8 @@ public:
         failsafe_input.last_heartbeat = last_owner_heartbeat_us_;
         failsafe_input.heartbeat_valid =
             owner_link && link_sample_.heartbeat_valid &&
+            link_sample_.timestamp_sample != 0U &&
+            link_sample_.timestamp_sample <= now_us &&
             last_owner_heartbeat_us_ != 0U &&
             last_owner_heartbeat_us_ <= now_us;
         failsafe_input.takeover = owner_link;
