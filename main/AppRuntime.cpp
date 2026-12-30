@@ -35,7 +35,8 @@ AppRuntime::AppRuntime() noexcept
           "wq_comms", 6144U, kQueuePriority, -1, kStartupTimeoutUs}),
       system_runner_(system_queue_, rtos_, {
           "wq_system", kQueueStackBytes, kQueuePriority, -1, kStartupTimeoutUs}),
-      imu_driver_(i2c_bus_, &gpio_, 12U),
+      imu_driver_(i2c_bus_, &gpio_, 12U, drivers::mpu6050::MPU6050::kDefaultAddress,
+                   &i2c_isr_critical_),
       barometer_driver_(i2c_bus_),
       range_driver_(i2c_bus_, &gpio_, 13U),
       hygrometer_driver_(i2c_bus_),
