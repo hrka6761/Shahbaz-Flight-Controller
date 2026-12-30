@@ -311,9 +311,12 @@ public:
             disarm(input.now);
         }
 
+        armed_.timestamp = input.now;
+        armed_.timestamp_sample = input.now;
+        armed_.valid = input.now != 0U;
         status_.timestamp = input.now;
         status_.timestamp_sample = input.now;
-        status_.valid = true;
+        status_.valid = input.now != 0U;
     }
 
     void update_led(
