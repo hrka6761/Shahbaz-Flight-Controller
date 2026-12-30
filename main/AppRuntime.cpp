@@ -195,17 +195,28 @@ bool AppRuntime::register_queues() noexcept
     return ok;
 }
 
-void AppRuntime::stop_started_runners() noexcept
+bool AppRuntime::stop_started_runners() noexcept
 {
     while (started_runner_count_ > 0U) {
+        const std::size_t index = started_runner_count_ - 1U;
+        const platform::RtosStatus status =
+            runners_[index]->stop(kStartupTimeoutUs);
+        if (status != platform::RtosStatus::Ok) {
+            ESP_LOGE(kTag, "WorkQueue runner %s did not stop cleanly: %u",
+                     runners_[index]->name(),
+                     static_cast<unsigned>(status));
+            // Keep the failed runner in the rollback count. Sensor drivers
+            // must not be deinitialized while this task could still use them.
+            return false;
+        }
         --started_runner_count_;
-        (void)runners_[started_runner_count_]->stop(kStartupTimeoutUs);
     }
+    return true;
 }
 
 esp_err_t AppRuntime::start() noexcept
 {
-    if (started_) {
+    if (started_ || started_runner_count_ != 0U) {
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -226,17 +237,20 @@ esp_err_t AppRuntime::start() noexcept
     }
 
     for (esp32s3::EspWorkQueueRunner* const runner : runners_) {
+        // Count the attempt before start(): a startup timeout can leave a
+        // task handle that still needs an explicit join during rollback.
+        ++started_runner_count_;
         const platform::RtosStatus status = runner->start();
         if (status != platform::RtosStatus::Ok) {
-            stop_started_runners();
+            (void)stop_started_runners();
             return ESP_FAIL;
         }
-        ++started_runner_count_;
     }
 
     if (status_led_work_item_.start() !=
         middleware::work_queue::WorkQueueStatus::Ok) {
-        stop_started_runners();
+        (void)status_led_work_item_.stop();
+        (void)stop_started_runners();
         return ESP_FAIL;
     }
 
@@ -505,11 +519,14 @@ void AppRuntime::stop() noexcept
         return;
     }
 
-    // Stop periodic LED work first, then join every queue task so no worker
-    // can still access drivers or topics during teardown.
+    // Stop producers first, then join every queue task before touching any
+    // driver resource. A failed join leaves the runtime allocated and retryable.
     stop_modules();
     (void)status_led_work_item_.stop();
-    stop_started_runners();
+    if (!stop_started_runners()) {
+        ESP_LOGE(kTag, "Rollback incomplete; sensor drivers remain initialized");
+        return;
+    }
     stop_sensor_workers();
     started_ = false;
     platform_ready_ = false;
