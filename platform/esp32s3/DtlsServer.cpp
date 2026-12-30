@@ -82,10 +82,7 @@ DtlsServer::~DtlsServer()
         vQueueDelete(network_event_queue_);
         network_event_queue_ = nullptr;
     }
-    if (telemetry_queue_ != nullptr) {
-        vQueueDelete(telemetry_queue_);
-        telemetry_queue_ = nullptr;
-    }
+    cleanup_queues();
 }
 
 esp_err_t DtlsServer::start(
@@ -119,6 +116,7 @@ esp_err_t DtlsServer::start(
         stopped_semaphore_ == nullptr) {
         cleanup_network();
         cleanup_mbedtls();
+        cleanup_queues();
         if (stopped_semaphore_ != nullptr) {
             vSemaphoreDelete(stopped_semaphore_);
             stopped_semaphore_ = nullptr;
@@ -133,6 +131,7 @@ esp_err_t DtlsServer::start(
     if (result != ESP_OK) {
         cleanup_network();
         cleanup_mbedtls();
+        cleanup_queues();
         if (stopped_semaphore_ != nullptr) {
             vSemaphoreDelete(stopped_semaphore_);
             stopped_semaphore_ = nullptr;
@@ -148,6 +147,7 @@ esp_err_t DtlsServer::start(
         running_.store(false, std::memory_order_release);
         cleanup_network();
         cleanup_mbedtls();
+        cleanup_queues();
         if (stopped_semaphore_ != nullptr) {
             vSemaphoreDelete(stopped_semaphore_);
             stopped_semaphore_ = nullptr;
@@ -442,6 +442,18 @@ void DtlsServer::cleanup_network() noexcept
         ap_netif_ = nullptr;
     }
     secure_zero(stations_.data(), sizeof(stations_));
+}
+
+void DtlsServer::cleanup_queues() noexcept
+{
+    if (network_event_queue_ != nullptr) {
+        vQueueDelete(network_event_queue_);
+        network_event_queue_ = nullptr;
+    }
+    if (telemetry_queue_ != nullptr) {
+        vQueueDelete(telemetry_queue_);
+        telemetry_queue_ = nullptr;
+    }
 }
 
 void DtlsServer::cleanup_mbedtls() noexcept
@@ -890,6 +902,19 @@ void DtlsServer::close_peer(
         return;
     }
     if (peer.authenticated) {
+        if (peer.ssl_initialized) {
+            // Best-effort authenticated DTLS close alert before destroying
+            // the record layer. Retry once if the non-blocking UDP socket is
+            // temporarily unable to accept the small alert datagram.
+            int close_result = mbedtls_ssl_close_notify(&peer.ssl);
+            if (close_result == MBEDTLS_ERR_SSL_WANT_WRITE) {
+                close_result = mbedtls_ssl_close_notify(&peer.ssl);
+            }
+            if (close_result != 0) {
+                ESP_LOGD(kTag, "DTLS close_notify not delivered: -0x%x",
+                         static_cast<unsigned>(-close_result));
+            }
+        }
         wifi_link_.transport_closed(
             peer.session_id, now_us == 0U
                 ? shahbaz::platform::hrt_absolute_time() : now_us,

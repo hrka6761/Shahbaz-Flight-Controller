@@ -202,6 +202,7 @@ private:
     [[nodiscard]] esp_err_t initialize_network() noexcept;
     [[nodiscard]] esp_err_t initialize_mbedtls() noexcept;
     void cleanup_network() noexcept;
+    void cleanup_queues() noexcept;
     void cleanup_mbedtls() noexcept;
     void run() noexcept;
     void process_network_events() noexcept;
