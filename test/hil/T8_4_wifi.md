@@ -58,6 +58,6 @@ Send **1,000 timestamped application datagrams at 50 Hz** per test run. Repeat w
 
 ## Current blockers
 
-- Android transport client has been implemented in the official repository (`hrka6761/Shahbaz-Android-Controller`, commit `27ff4206166a84a7c3e34dd71b8b967553fc7e36`) and its compile/unit/lint/assemble CI passed; cross-platform DTLS interoperability against the physical ESP32-S3 is not yet demonstrated.
+- Android transport client has been implemented in the official repository (`hrka6761/Shahbaz-Android-Controller`, commit `007315595955a342782b4273c0b539a483490b77`) and its compile/unit/lint/assemble CI passed (run `52713253593`); cross-platform DTLS interoperability against the physical ESP32-S3 is not yet demonstrated.
 - No physical ESP32-S3 + Android HIL run has been executed in this environment.
 - Credential provisioning and final system composition-root/LED integration remain separate integration work.
