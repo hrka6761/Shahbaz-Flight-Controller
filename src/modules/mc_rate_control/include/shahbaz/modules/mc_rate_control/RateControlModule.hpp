@@ -13,6 +13,7 @@
 
 #include "messages.hpp"
 #include "shahbaz/pid/PID.hpp"
+#include "shahbaz/modules/mc_rate_control/RateControlTiming.hpp"
 #include "shahbaz/middleware/uorb/Topic.hpp"
 #include "shahbaz/middleware/work_queue/WorkQueue.hpp"
 
@@ -250,10 +251,12 @@ public:
     struct RuntimeConfig final {
         RateControlConfig control{};
         std::uint64_t update_interval_us{4000U};
+        std::uint32_t nominal_period_us{1000U};
 
         [[nodiscard]] bool valid() const noexcept
         {
-            return control.valid() && update_interval_us > 0U;
+            return control.valid() && update_interval_us > 0U &&
+                   nominal_period_us > 0U;
         }
     };
 
@@ -289,6 +292,7 @@ public:
           torque_topic_(torque_topic),
           config_(config),
           core_(config.control),
+          timing_(config.nominal_period_us),
           fault_reporter_(fault_reporter),
           fault_context_(fault_context)
     {
@@ -346,6 +350,10 @@ public:
         return last_update_valid_.load(std::memory_order_acquire);
     }
     [[nodiscard]] const RateControlCore& core() const noexcept { return core_; }
+    [[nodiscard]] RateControlTimingSnapshot timing_snapshot() const noexcept
+    {
+        return timing_.snapshot();
+    }
 
     void Run() noexcept override
     {
@@ -353,6 +361,7 @@ public:
             return;
         }
 
+        const std::uint64_t run_start_us = clock_now_(clock_context_);
         bool new_imu = false;
         msg::SensorCombined next_imu{};
         if (imu_subscription_.update(next_imu)) {
@@ -405,6 +414,7 @@ public:
                 (armed_known && armed_sample_.armed && !control_mode_known);
             set_control_failure(input_state_missing, now_us);
             schedule_next();
+            record_timing(new_imu, run_start_us);
             return;
         }
 
@@ -428,6 +438,7 @@ public:
             publish_invalid(now_us);
             set_control_failure(true, now_us);
             schedule_next();
+            record_timing(new_imu, run_start_us);
             return;
         }
 
@@ -447,9 +458,19 @@ public:
         }
 
         schedule_next();
+        record_timing(new_imu, run_start_us);
     }
 
 private:
+    void record_timing(
+        const bool new_imu,
+        const std::uint64_t run_start_us) noexcept
+    {
+        if (new_imu && clock_now_ != nullptr) {
+            timing_.record(run_start_us, clock_now_(clock_context_));
+        }
+    }
+
     [[nodiscard]] static bool fresh_message(
         const bool valid,
         const std::uint64_t timestamp_us,
@@ -517,6 +538,7 @@ private:
     middleware::uorb::Topic<msg::VehicleTorqueSetpoint>& torque_topic_;
     RuntimeConfig config_{};
     RateControlCore core_{};
+    RateControlTiming timing_{};
     FaultReporter fault_reporter_{nullptr};
     void* fault_context_{nullptr};
 

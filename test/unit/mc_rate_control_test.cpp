@@ -26,6 +26,7 @@ using shahbaz::msg::VehicleRatesSetpoint;
 using shahbaz::msg::VehicleTorqueSetpoint;
 using shahbaz::modules::mc_rate_control::RateControlConfig;
 using shahbaz::modules::mc_rate_control::RateControlCore;
+using shahbaz::modules::mc_rate_control::RateControlTiming;
 using shahbaz::modules::mc_rate_control::RateControlModule;
 using shahbaz::platform::hrt_abstime;
 using shahbaz::test::FakeClock;
@@ -336,6 +337,66 @@ TEST(RateControlCore, InvalidConfigurationFailsClosed)
                                 make_land(100U), make_allocation(100U),
                                 100U, torque));
     EXPECT_FALSE(torque.valid);
+}
+
+TEST(RateControlTiming, MeasuresSampleJitterAndExecutionOverruns)
+{
+    RateControlTiming timing{1000U};
+    ASSERT_TRUE(timing.valid());
+
+    timing.record(10000U, 10100U);
+    auto sample = timing.snapshot();
+    EXPECT_TRUE(sample.valid);
+    EXPECT_EQ(sample.nominal_period_us, 1000U);
+    EXPECT_EQ(sample.sample_count, 1U);
+    EXPECT_FALSE(sample.period_valid);
+    EXPECT_EQ(sample.max_execution_us, 100U);
+    EXPECT_EQ(sample.overrun_count, 0U);
+
+    // 1020 us start-to-start interval: 20 us jitter and a period overrun.
+    timing.record(11020U, 11120U);
+    // 1250 us execution: a separate execution overrun; the sample interval is 980 us.
+    timing.record(12000U, 13250U);
+
+    sample = timing.snapshot();
+    EXPECT_EQ(sample.sample_count, 3U);
+    EXPECT_TRUE(sample.period_valid);
+    EXPECT_EQ(sample.last_period_us, 980U);
+    EXPECT_EQ(sample.max_jitter_us, 20U);
+    EXPECT_EQ(sample.max_execution_us, 1250U);
+    EXPECT_EQ(sample.period_overrun_count, 1U);
+    EXPECT_EQ(sample.execution_overrun_count, 1U);
+    EXPECT_EQ(sample.overrun_count, 2U);
+    EXPECT_EQ(sample.clock_error_count, 0U);
+}
+
+TEST(RateControlTiming, ClockRegressionInvalidatesOneIntervalAndRebaselines)
+{
+    RateControlTiming timing{1000U};
+    timing.record(20000U, 20020U);
+    timing.record(19000U, 19020U);
+
+    auto sample = timing.snapshot();
+    EXPECT_EQ(sample.sample_count, 2U);
+    EXPECT_EQ(sample.clock_error_count, 1U);
+    EXPECT_FALSE(sample.period_valid);
+
+    timing.record(20000U, 20020U);
+    sample = timing.snapshot();
+    EXPECT_EQ(sample.clock_error_count, 1U);
+    EXPECT_TRUE(sample.period_valid);
+    EXPECT_EQ(sample.last_period_us, 1000U);
+    EXPECT_EQ(sample.max_jitter_us, 0U);
+}
+
+TEST(RateControlTiming, RejectsZeroNominalPeriod)
+{
+    RateControlTiming timing{0U};
+    EXPECT_FALSE(timing.valid());
+    timing.record(100U, 200U);
+    const auto sample = timing.snapshot();
+    EXPECT_FALSE(sample.valid);
+    EXPECT_EQ(sample.sample_count, 0U);
 }
 
 TEST(RateControlModule, CallbackPublishesTorqueOnlyFromFreshArmedRateLoop)
