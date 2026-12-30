@@ -13,6 +13,15 @@
 
 namespace shahbaz::modules::commander {
 
+enum class FailsafeReason : std::uint8_t {
+    None,
+    CommunicationsLoss,
+    BarometerFailure,
+    TofFailure,
+    ImuFailure,
+    BarometerAndTofFailure
+};
+
 enum class FailsafeState : std::uint8_t {
     Normal,
     CommsLostHold,
@@ -39,6 +48,7 @@ struct FailsafeInput final {
 
 struct FailsafeOutput final {
     FailsafeState state{FailsafeState::Normal};
+    FailsafeReason reason{FailsafeReason::None};
     float vertical_speed_setpoint{0.0F}; // NED: positive is down; setpoint only.
     float tof_distance_m{msg::kInvalidFloat};
     bool tof_used{false};
@@ -106,6 +116,22 @@ public:
         output.state = state_;
         output.sensor_fault =
             !input.baro_valid || !input.tof_valid || !input.imu_valid;
+
+        if (!input.imu_valid) {
+            output.reason = FailsafeReason::ImuFailure;
+        } else if (!input.baro_valid && !input.tof_valid) {
+            output.reason = FailsafeReason::BarometerAndTofFailure;
+        } else if (
+            state_ == FailsafeState::BaroFailureDescend ||
+            state_ == FailsafeState::TofFinalLand) {
+            output.reason = FailsafeReason::BarometerFailure;
+        } else if (
+            state_ == FailsafeState::CommsLostHold ||
+            state_ == FailsafeState::LandAfterTimeout) {
+            output.reason = FailsafeReason::CommunicationsLoss;
+        } else if (!input.tof_valid) {
+            output.reason = FailsafeReason::TofFailure;
+        }
 
         if (state_ == FailsafeState::BaroFailureDescend) {
             output.vertical_speed_setpoint = kEmergencyDescentMps;
