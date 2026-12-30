@@ -7,6 +7,27 @@
 #include <limits>
 
 namespace shahbaz::esp32s3 {
+
+void EspIsrCriticalSection::enter() noexcept
+{
+    portENTER_CRITICAL(&mux_);
+}
+
+void EspIsrCriticalSection::exit() noexcept
+{
+    portEXIT_CRITICAL(&mux_);
+}
+
+void EspIsrCriticalSection::enter_from_isr() noexcept
+{
+    portENTER_CRITICAL_ISR(&mux_);
+}
+
+void EspIsrCriticalSection::exit_from_isr() noexcept
+{
+    portEXIT_CRITICAL_ISR(&mux_);
+}
+
 namespace {
 
 [[nodiscard]] TickType_t timeout_ticks(const std::uint32_t timeout_us) noexcept
