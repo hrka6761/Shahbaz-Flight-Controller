@@ -5,6 +5,7 @@
 #pragma once
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 
 #include "messages.hpp"
@@ -168,11 +169,28 @@ public:
             return;
         }
 
-        const HealthInputs health_input{
+        const bool link_fresh = fresh_link(now_us);
+        const bool imu_fresh = fresh_imu(now_us);
+        const bool air_fresh = fresh_air(now_us);
+        const bool tof_fresh = fresh_tof(now_us);
+        const bool attitude_fresh = fresh_attitude(now_us);
+        const bool position_fresh = fresh_position(now_us);
+
+        HealthInputs health_input{
             imu_sample_, air_sample_, tof_sample_,
             attitude_sample_, position_sample_, link_sample_};
+        health_input.imu.valid = imu_fresh;
+        health_input.air.valid = air_fresh;
+        health_input.tof.valid = tof_fresh;
+        health_input.attitude.valid = attitude_fresh;
+        health_input.position.valid = position_fresh;
+        health_input.position.z_valid = position_fresh;
+        health_input.position.vz_valid = position_fresh;
+        health_input.link.valid = link_fresh;
+        health_input.link.connected = link_fresh && link_sample_.connected;
+        health_input.link.heartbeat_valid =
+            link_fresh && link_sample_.heartbeat_valid;
         const HealthResult health = health_checks_.evaluate(health_input, now_us);
-        const bool link_fresh = fresh_link(now_us);
 
         process_command(now_us, health, link_fresh);
 
@@ -186,18 +204,10 @@ public:
         failsafe_input.takeover =
             link_fresh && link_sample_.active_client_id != 0U &&
             !link_sample_.awaiting_takeover;
-        failsafe_input.fresh_command = fresh(
-            manual_sample_.valid, manual_sample_.timestamp,
-            manual_sample_.timestamp_sample, now_us, config_.manual_max_age_us);
-        failsafe_input.imu_valid = fresh(
-            imu_sample_.valid, imu_sample_.timestamp,
-            imu_sample_.timestamp_sample, now_us, config_.imu_max_age_us);
-        failsafe_input.baro_valid = fresh(
-            air_sample_.valid, air_sample_.timestamp,
-            air_sample_.timestamp_sample, now_us, config_.air_max_age_us);
-        failsafe_input.tof_valid = fresh(
-            tof_sample_.valid, tof_sample_.timestamp,
-            tof_sample_.timestamp_sample, now_us, config_.tof_max_age_us);
+        failsafe_input.fresh_command = fresh_manual(now_us);
+        failsafe_input.imu_valid = imu_fresh;
+        failsafe_input.baro_valid = air_fresh;
+        failsafe_input.tof_valid = tof_fresh;
         failsafe_input.tof_sample_time = tof_sample_.timestamp_sample;
         failsafe_input.tof_distance_m = tof_sample_.current_distance_m;
         failsafe_input.land_detected_valid = fresh(
@@ -244,9 +254,94 @@ private:
 
     [[nodiscard]] bool fresh_link(const std::uint64_t now_us) const noexcept
     {
-        return link_sample_.valid && link_sample_.timestamp != 0U &&
-            link_sample_.timestamp <= now_us &&
-            (now_us - link_sample_.timestamp) <= config_.link_max_age_us;
+        return fresh(
+            link_sample_.valid, link_sample_.timestamp,
+            link_sample_.timestamp, now_us, config_.link_max_age_us);
+    }
+
+    [[nodiscard]] bool fresh_imu(const std::uint64_t now_us) const noexcept
+    {
+        return fresh(
+                imu_sample_.valid, imu_sample_.timestamp,
+                imu_sample_.timestamp_sample, now_us, config_.imu_max_age_us) &&
+            (imu_sample_.valid_flags & 0x03U) == 0x03U &&
+            std::isfinite(imu_sample_.gyro_rad[0U]) &&
+            std::isfinite(imu_sample_.gyro_rad[1U]) &&
+            std::isfinite(imu_sample_.gyro_rad[2U]) &&
+            std::isfinite(imu_sample_.accel_m_s2[0U]) &&
+            std::isfinite(imu_sample_.accel_m_s2[1U]) &&
+            std::isfinite(imu_sample_.accel_m_s2[2U]);
+    }
+
+    [[nodiscard]] bool fresh_air(const std::uint64_t now_us) const noexcept
+    {
+        return fresh(
+                air_sample_.valid, air_sample_.timestamp,
+                air_sample_.timestamp_sample, now_us, config_.air_max_age_us) &&
+            std::isfinite(air_sample_.pressure_pa) &&
+            std::isfinite(air_sample_.temperature_c) &&
+            std::isfinite(air_sample_.baro_alt_rel_m);
+    }
+
+    [[nodiscard]] bool fresh_tof(const std::uint64_t now_us) const noexcept
+    {
+        return fresh(
+                tof_sample_.valid, tof_sample_.timestamp,
+                tof_sample_.timestamp_sample, now_us, config_.tof_max_age_us) &&
+            tof_sample_.range_status == 0U &&
+            tof_sample_.signal_quality > 0U &&
+            tof_sample_.signal_quality <= 100U &&
+            std::isfinite(tof_sample_.min_distance_m) &&
+            std::isfinite(tof_sample_.max_distance_m) &&
+            std::isfinite(tof_sample_.current_distance_m) &&
+            tof_sample_.min_distance_m >= 0.0F &&
+            tof_sample_.max_distance_m > tof_sample_.min_distance_m &&
+            tof_sample_.current_distance_m >= tof_sample_.min_distance_m &&
+            tof_sample_.current_distance_m <= tof_sample_.max_distance_m;
+    }
+
+    [[nodiscard]] bool fresh_attitude(const std::uint64_t now_us) const noexcept
+    {
+        if (!fresh(
+                attitude_sample_.valid, attitude_sample_.timestamp,
+                attitude_sample_.timestamp_sample, now_us,
+                config_.attitude_max_age_us)) {
+            return false;
+        }
+        float norm_squared = 0.0F;
+        for (const float component : attitude_sample_.q) {
+            if (!std::isfinite(component)) return false;
+            norm_squared += component * component;
+        }
+        return std::isfinite(norm_squared) &&
+            norm_squared >= 0.81F && norm_squared <= 1.21F;
+    }
+
+    [[nodiscard]] bool fresh_position(const std::uint64_t now_us) const noexcept
+    {
+        return fresh(
+                position_sample_.valid, position_sample_.timestamp,
+                position_sample_.timestamp_sample, now_us,
+                config_.position_max_age_us) &&
+            position_sample_.z_valid && position_sample_.vz_valid &&
+            std::isfinite(position_sample_.z_m) &&
+            std::isfinite(position_sample_.vz_m_s);
+    }
+
+    [[nodiscard]] bool fresh_manual(const std::uint64_t now_us) const noexcept
+    {
+        return fresh(
+                manual_sample_.valid, manual_sample_.timestamp,
+                manual_sample_.timestamp_sample, now_us,
+                config_.manual_max_age_us) &&
+            std::isfinite(manual_sample_.roll) &&
+            std::isfinite(manual_sample_.pitch) &&
+            std::isfinite(manual_sample_.yaw) &&
+            std::isfinite(manual_sample_.throttle) &&
+            manual_sample_.roll >= -1.0F && manual_sample_.roll <= 1.0F &&
+            manual_sample_.pitch >= -1.0F && manual_sample_.pitch <= 1.0F &&
+            manual_sample_.yaw >= -1.0F && manual_sample_.yaw <= 1.0F &&
+            manual_sample_.throttle >= 0.0F && manual_sample_.throttle <= 1.0F;
     }
 
     [[nodiscard]] static bool fresh(
@@ -319,17 +414,9 @@ private:
         flags.timestamp = now_us;
         flags.timestamp_sample = now_us;
         flags.sensor_failure =
-            !failsafe_input_sensor_valid(imu_sample_, now_us, config_.imu_max_age_us) ||
-            !failsafe_input_sensor_valid(air_sample_, now_us, config_.air_max_age_us) ||
-            !failsafe_input_sensor_valid(tof_sample_, now_us, config_.tof_max_age_us);
+            !fresh_imu(now_us) || !fresh_air(now_us) || !fresh_tof(now_us);
         flags.estimator_failure =
-            !fresh(attitude_sample_.valid, attitude_sample_.timestamp,
-                   attitude_sample_.timestamp_sample, now_us,
-                   config_.attitude_max_age_us) ||
-            !position_sample_.z_valid || !position_sample_.vz_valid ||
-            !fresh(position_sample_.valid, position_sample_.timestamp,
-                   position_sample_.timestamp_sample, now_us,
-                   config_.position_max_age_us);
+            !fresh_attitude(now_us) || !fresh_position(now_us);
         flags.link_lost = !fresh_link(now_us) ||
             !link_sample_.connected || !link_sample_.heartbeat_valid;
         flags.control_failure =
