@@ -61,6 +61,13 @@ public:
             // Latch the undefined state until disarm.
             critical_latched_ = true;
             state_ = FailsafeState::CriticalUndefined;
+        } else if (!input.baro_valid && !input.tof_valid) {
+            // With both altitude references unavailable, neither the
+            // barometric flight estimate nor ToF landing reference is usable.
+            // v1 has no approved automatic descent or motor action for this
+            // simultaneous failure; keep it explicitly undefined and latched.
+            critical_latched_ = true;
+            state_ = FailsafeState::CriticalUndefined;
         } else if (!input.baro_valid) {
             // Barometer failure is independent of the communications timer.
             // Never use stale or out-of-range ToF data.
@@ -111,6 +118,8 @@ public:
 
         if (!input.imu_valid) {
             output.reason = FailsafeReason::ImuFailure;
+        } else if (!input.baro_valid && !input.tof_valid) {
+            output.reason = FailsafeReason::BarometerAndTofFailure;
         } else if (
             state_ == FailsafeState::BaroFailureDescend ||
             state_ == FailsafeState::TofFinalLand) {
