@@ -168,7 +168,7 @@ esp_err_t AppRuntime::start() noexcept
     // still have registered GPIO/ISR resources that deinit must release.
     imu_initialized_ = true;
     const auto imu_init = imu_driver_.init();
-    if (imu_init != drivers::mpu6050::MPU6050::Status::Ok) {
+    if (imu_init != drivers::mpu6050::Status::Ok) {
         ESP_LOGE(kTag, "MPU6050 initialization failed");
         stop();
         return ESP_FAIL;
