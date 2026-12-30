@@ -42,7 +42,6 @@ public:
         if (!link.valid || link.timestamp == 0U ||
             link.timestamp > now_us ||
             (now_us - link.timestamp) > config_.link_status_timeout_us) {
-            awaiting_takeover_ = true;
             return false;
         }
 
@@ -93,7 +92,6 @@ public:
         }
 
         if (last_time_ != 0U && now_us < last_time_) {
-            awaiting_takeover_ = true;
             return false;
         }
 
