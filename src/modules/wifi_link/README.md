@@ -1,146 +1,43 @@
-# Wi-Fi Link Protocol v1
+# Wi-Fi Link Core
 
-This module implements the authenticated UDP control protocol for the flight
-controller. It is intentionally separate from the Android project's existing
-USB serial Protocol v2; the two transports do not share framing.
+The Wi-Fi application layer uses MAVLink 2 with the upstream common dialect. WifiLink.hpp owns only fixed-memory application policy; it does not implement a UDP packet format, key exchange, authentication tags, encryption, or a replay window.
 
-## Credentials and mutual authentication
+## Trust boundary
 
-The app reuses the exact WPA2 SoftAP passphrase supplied when joining Wi-Fi.
-It does not ask for a second password. Both sides derive a 32-byte pairing key:
+The platform transport (T8.4) must complete DTLS 1.2 authentication and decryption before calling WifiLink::receive. The API accepts a `DtlsPeerSession` handle rather than a caller-supplied authentication boolean. Only the platform ESP32-S3 `DtlsServer` may construct a production handle after a successful handshake. The handle is move-only (not copyable), so one transport owner controls its lifetime; the opaque non-zero ID is unique for the lifetime of that session. Host tests use an explicit mock factory. Every peer has independent parser, sequence and heartbeat state. The first valid GCS HEARTBEAT also pins the MAVLink system/component IDs for that DTLS session.
 
-- KDF: PBKDF2-HMAC-SHA-256, 100,000 iterations.
-- Salt: the 15 ASCII bytes `SHAHBAZ-WIFI-V1` followed by the device's six-byte ID.
-- Password input: raw UTF-8 bytes, 8..63 bytes.
+transport_closed must be called when the DTLS session closes. tick must be called periodically with the Flight Controller's monotonic microsecond clock. DTLS remains responsible for confidentiality, peer authentication and datagram replay protection.
 
-The server sends a fixed 46-byte challenge frame:
+## Application policy
 
-| Offset | Size | Meaning |
-|---:|---:|---|
-| 0 | 2 | ASCII `SH` |
-| 2 | 1 | Protocol version = 1 |
-| 3 | 1 | Handshake type = 1 (challenge) |
-| 4 | 6 | Device ID |
-| 10 | 16 | Random boot nonce |
-| 26 | 16 | Random server nonce |
-| 42 | 4 | Random session ID, big-endian |
+- At most two authenticated peers are retained concurrently. Both may observe while connected, but only one may own control.
+- A peer becomes connected only after a fresh HEARTBEAT from a MAVLink GCS (MAV_TYPE_GCS plus MAV_AUTOPILOT_INVALID).
+- Each DTLS peer is bound to the system/component IDs in its first valid GCS HEARTBEAT; later frames with a different MAVLink source identity are dropped. The first peer with a fresh heartbeat to issue COMMAND_LONG / MAV_CMD_USER_1 with param1 = 1 claims control. Parameters 2–7 must be zero or NaN. A competing peer receives COMMAND_ACK / MAV_RESULT_TEMPORARILY_REJECTED.
+- Only the owner may issue MANUAL_CONTROL or flight commands. Manual input is mapped using MAVLink axes (x pitch, y roll, r yaw) and Shahbaz's normalized [0,1] multicopter throttle.
+- COMMAND_LONG requests are mapped to VehicleCommand and acknowledged with the standard MAVLink COMMAND_ACK. Unsupported commands receive MAV_RESULT_UNSUPPORTED; parameter errors receive MAV_RESULT_DENIED; a missing heartbeat or occupied control lease receives MAV_RESULT_TEMPORARILY_REJECTED.
+- Owner transport close or heartbeat expiry releases the lease and sets awaiting_takeover. A new fresh heartbeat plus a new explicit claim is required before control resumes.
+- RSSI thresholds have no radio-specific defaults. Until configured from measured board data, RSSI classification is Unknown. CRITICAL is informational and does not request landing.
 
-The app responds with a fixed 56-byte frame: the same 4-byte prefix with
-handshake type 2, then client ID (4 bytes, big-endian), client nonce (16 bytes),
-and client proof (32 bytes). The client proof is HMAC-SHA-256 over the canonical
-transcript defined in `SessionHandshake::build_transcript`.
+## Telemetry mapping
 
-The server derives a session key with HKDF-SHA-256:
-- IKM: pairing key.
-- Salt: boot nonce || server nonce || client nonce.
-- Info: `SHAHBAZ-SESSION1` || device ID || client ID (BE) || session ID (BE).
-- Output: 32 bytes.
+- HEARTBEAT reports QUADROTOR, armed state and Commander failsafe state.
+- HIGHRES_IMU maps body-FRD acceleration (m/s²) and angular rate (rad/s); invalid sensor groups are NaN and are not marked in fields_updated.
+- SCALED_PRESSURE converts Pa to hPa and Celsius to centi-degrees Celsius. Unavailable differential pressure is NaN.
+- ALTITUDE maps barometric relative altitude to altitude_relative (positive up); unsupported altitude references and bottom clearance remain NaN.
+- DISTANCE_SENSOR converts metres to centimetres, uses the downward-facing laser orientation and only publishes range_status == 0 samples.
+- HYGROMETER_SENSOR uses the MAVLink centi-degree Celsius and centi-percent units.
+- WIFI_RSSI is reported with NAMED_VALUE_FLOAT as signed dBm only while the link has a valid measured RSSI. RSSI quality never commands a landing.
 
-The server returns a 40-byte proof frame (prefix/type 3, session ID, 32-byte
-server proof). The app must verify this proof before sending control traffic.
-The challenge, response and proof layouts are implemented by `HandshakeCodec`.
+Freshness is checked against the Flight Controller's monotonic clock before every sensor/status message is encoded. The transport must timestamp an RSSI value only when a real measurement is supplied; heartbeat refresh must not refresh RSSI age. The default limits are configurable in `TelemetryFreshnessConfig`: 10 ms for the 1 kHz MPU6050 stream, 20 ms for the MS5611 OSR1024 conversion loop (~5 ms D2+D1), 100 ms for the VL53L0X driver's 33 ms period, 250 ms for the SHT30 driver's 100 ms period plus its 15 ms conversion, and 250 ms for measured RSSI/link snapshots. Future-dated and stale samples are omitted. The app must still apply its own receive-side stream timeout.
 
-## Authenticated UDP data frame
+Flight time is sent as `NAMED_VALUE_INT/FLIGHT_MS`. Signal quality is sent as `NAMED_VALUE_INT/WIFI_QUAL` (1=Good, 2=Weak, 3=Critical); `NAMED_VALUE_FLOAT/WIFI_RSSI` carries dBm. Unknown or stale link quality is omitted.
 
-Every data datagram is:
+## Integration boundary
 
-| Offset | Size | Meaning |
-|---:|---:|---|
-| 0 | 2 | ASCII `SH` |
-| 2 | 1 | Version = 1 |
-| 3 | 1 | Packet type |
-| 4 | 4 | Client ID, big-endian |
-| 8 | 4 | Session ID, big-endian |
-| 12 | 4 | Sequence, big-endian |
-| 16 | 2 | Payload length, big-endian |
-| 18 | 0..256 | Payload |
-| after payload | 2 | CRC-16/CCITT-FALSE over header + payload |
-| end | 16 | First 16 bytes of HMAC-SHA-256 over header + payload + CRC |
+WifiLinkCallbacks connect accepted ManualControlInput and VehicleCommand events to the firmware topic publisher and send generated MAVLink COMMAND_ACK messages back through the same authenticated peer transport. Shared sensor telemetry uses broadcast_telemetry(); per-station values such as WIFI_RSSI use send_telemetry_to_peer() so one station's RSSI is never broadcast to another station. The receive path caps authenticated UDP datagrams at four MAVLink-maximum frames and rejects outgoing messages that are not MAVLink 2 from the configured Flight Controller system/component. All public methods must be serialized on one transport executor; callbacks execute synchronously and must not block or re-enter the core.
 
-A two-byte CRC-16/CCITT-FALSE (poly `0x1021`, init `0xFFFF`, xorout `0`) follows the payload. The 16-byte HMAC-SHA-256 truncation covers header, payload and CRC. Maximum datagram size is 292 bytes. The sequence gate uses unsigned
-half-range comparison, so normal 32-bit wrap-around is supported. A duplicate,
-old, malformed, tampered, wrong-client or wrong-session packet is rejected
-before any command is published.
+The ESP-IDF build now compiles this application core as a component, which verifies the headers and C++ implementation against the ESP32-S3 toolchain. This is a compile/link integration check only: no WifiLink instance is started and no Wi-Fi socket, SoftAP, DTLS server, RSSI acquisition, task scheduling or Android interoperability is implemented here. Those runtime pieces belong to T8.4 and system integration.
 
-Packet types:
+## Verification
 
-| Value | Name | Payload |
-|---:|---|---|
-| 1 | Heartbeat | Empty |
-| 2 | ManualControl | 8-byte control payload |
-| 3 | VehicleCommand | 29-byte command payload |
-| 4 | Telemetry | 45-byte telemetry payload |
-| 5 | StartControl | Empty; claims control ownership |
-| 6 | StopControl | Empty; releases control ownership |
-
-A `SessionManager` is shared across all peer endpoints. Each connected phone
-has its own `WifiLinkHandshakeServer`, `HmacAuthenticator`,
-`ProtocolCodec`, `HeartbeatMonitor`, and peer-bound `WifiTransport`.
-Authentication alone does not grant control. A peer must first send an authenticated `Heartbeat`; application
-authentication alone does not assert `LinkStatus.connected`. The first
-authenticated phone sending `StartControl` with a fresh heartbeat becomes the
-sole control owner. Other authenticated phones may continue sending heartbeat
-packets, but those packets do not overwrite the current owner's LinkStatus and
-their start/manual/command packets are rejected while the owner holds control.
-`StopControl` releases only control ownership (the authenticated Wi-Fi link
-remains connected); peer disconnect or heartbeat timeout releases ownership
-and invalidates that peer's session. Manual-control and vehicle commands are
-accepted only from the current owner while its heartbeat is fresh.
-
-## Heartbeat and RSSI
-
-The default authenticated-heartbeat timeout is **3,000,000 microseconds (3 seconds)**.
-At exactly 3 seconds the heartbeat is still fresh; after that boundary it
-expires, control ownership is released, the peer session key is cleared and
-LinkStatus reports the link as disconnected. This threshold aligns with the
-Commander communication-loss transition. RSSI thresholds default to GOOD at
--60 dBm and WEAK at -75 dBm, but are configurable; these defaults are starting
-values only and require field logging to validate. CRITICAL RSSI is a warning
-classification only and never creates a LAND command.
-
-## Fresh telemetry snapshot construction
-
-`TelemetrySnapshotBuilder` reads only the current message samples and checks
-each sample's FC-monotonic `timestamp_sample` against a configurable maximum
-age before setting its validity bit. Defaults are 250 ms for barometer altitude,
-100 ms for IMU, 250 ms for VL53L0X range, 2 s for SHT30 and 3 s for the
-authenticated link. Missing, stale, invalid, out-of-range or non-finite data
-is emitted as zero with the corresponding validity flag clear; the builder is
-stateless and never reuses a previous sample. RSSI `CRITICAL` remains a valid
-link warning state when the authenticated heartbeat itself is fresh.
-
-## Payloads
-
-- **ManualControl (8 bytes):** roll, pitch and yaw as signed Q15 big-endian
-  values; throttle as unsigned 0..65535. The flight controller timestamps the
-  setpoint on receipt; phone wall-clock timestamps are not trusted.
-- **VehicleCommand (29 bytes):** one command ID (Arm=1, Disarm=2, Takeoff=3,
-  Land=4, TakeoverControl=5), followed by seven IEEE-754 binary32 parameters,
-  each big-endian.
-- **Telemetry (45 bytes):** `TL`, version, 16-bit validity flags, monotonic
-  timestamp, altitude (mm), flight duration (s), RSSI, signal quality,
-  accelerometer and gyro vectors, barometer altitude, range, temperature and
-  humidity. Invalid fields are encoded as zero with their validity bit clear.
-  Out-of-range and non-finite valid values are rejected.
-
-Validity bits 0..7 represent altitude, flight duration, link, accelerometer,
-gyroscope, barometer, range and SHT30 respectively.
-
-## Platform and safety notes
-
-- `EspRandomSource` uses ESP-IDF `esp_fill_random`; challenge creation must
-  occur after the Wi-Fi radio is enabled so the hardware entropy source is
-  active.
-- `WifiTransport` is peer-bound. The SoftAP/UDP adapter must create one
-  transport/endpoint per remote station while sharing the same
-  `SessionManager`.
-- Host tests use deterministic randomness and `MockWifiTransport`; they cover
-  standard HMAC/PBKDF2/HKDF vectors, mutual authentication, replay/tamper
-  rejection, two-client control arbitration, heartbeat expiry and telemetry
-  validity/range handling.
-- The Android companion implementation must use the exact byte layouts and
-  KDF/transcript above. Cross-platform golden-vector tests and a real SoftAP
-  interoperability test are still required before deployment.
-- PBKDF2 latency on the ESP32-S3, WPA2 configuration, packet-loss behaviour,
-  actual UDP socket integration and HIL/flight behaviour have not been measured
-  by Host tests. No real-flight safety claim is made.
+shahbaz_wifi_link_core_test covers invalid DTLS-session handles, heartbeat requirement, explicit owner claim, second-peer denial, control filtering, command acknowledgement, heartbeat expiry, transport close, fixed peer capacity and uncalibrated RSSI behavior. These Host tests do not prove DTLS operation or physical Wi-Fi behavior.

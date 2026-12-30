@@ -1,8 +1,6 @@
 shahbaz_configure_googletest()
 
 find_package(Threads REQUIRED)
-find_path(MBEDTLS_INCLUDE_DIR NAMES mbedtls/md.h REQUIRED)
-find_library(MBEDCRYPTO_LIBRARY NAMES mbedcrypto REQUIRED)
 
 shahbaz_add_library(shahbaz_host_platform STATIC
     "${CMAKE_CURRENT_LIST_DIR}/../../platform/host/Hrt.cpp")
@@ -294,15 +292,6 @@ target_include_directories(shahbaz_flight_control_closed_loop_integration_test P
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_pos_control/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/mc_rate_control/include")
 
-shahbaz_add_unit_test(shahbaz_wifi_link_test
-    SOURCES wifi_link_test.cpp)
-target_include_directories(shahbaz_wifi_link_test PRIVATE
-    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
-    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
-    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include"
-    "${MBEDTLS_INCLUDE_DIR}")
-target_link_libraries(shahbaz_wifi_link_test PRIVATE "${MBEDCRYPTO_LIBRARY}")
-
 shahbaz_add_unit_test(shahbaz_manual_control_test
     SOURCES manual_control_test.cpp)
 target_include_directories(shahbaz_manual_control_test PRIVATE
@@ -321,3 +310,38 @@ target_include_directories(shahbaz_commander_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/health_checks/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/failsafe/include")
+
+shahbaz_add_unit_test(shahbaz_mavlink_protocol_test
+    SOURCES mavlink_protocol_test.cpp)
+target_include_directories(shahbaz_mavlink_protocol_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
+# Generated MAVLink headers are upstream third-party code. Keep project headers
+# under -Werror while treating upstream implementation warnings as system code.
+target_include_directories(shahbaz_mavlink_protocol_test SYSTEM PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../third_party/mavlink")
+
+shahbaz_add_unit_test(shahbaz_mavlink_message_mapping_test
+    SOURCES mavlink_message_mapping_test.cpp)
+target_include_directories(shahbaz_mavlink_message_mapping_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
+target_include_directories(shahbaz_mavlink_message_mapping_test SYSTEM PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../third_party/mavlink")
+
+
+shahbaz_add_unit_test(shahbaz_wifi_link_core_test
+    SOURCES wifi_link_core_test.cpp)
+target_include_directories(shahbaz_wifi_link_core_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
+target_include_directories(shahbaz_wifi_link_core_test SYSTEM PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../third_party/mavlink")
+
+
+shahbaz_add_unit_test(shahbaz_mavlink_telemetry_encoder_test
+    SOURCES mavlink_telemetry_encoder_test.cpp)
+target_include_directories(shahbaz_mavlink_telemetry_encoder_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/wifi_link/include")
+target_include_directories(shahbaz_mavlink_telemetry_encoder_test SYSTEM PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../third_party/mavlink")
