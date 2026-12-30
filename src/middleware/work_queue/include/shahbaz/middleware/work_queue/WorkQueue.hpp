@@ -32,7 +32,7 @@ public:
     virtual void Run() noexcept = 0;
 
     [[nodiscard]] WorkQueueStatus ScheduleNow() noexcept;
-    /** @brief Queues this item without taking the queue mutex; requires a started ISR-capable runner. */
+    /** @brief Queues this item under the injected ISR critical section; requires an ISR-capable runner. */
     [[nodiscard]] WorkQueueStatus ScheduleNowFromIsr() noexcept;
     [[nodiscard]] WorkQueueStatus ScheduleDelayed(platform::hrt_abstime delay_us) noexcept;
     [[nodiscard]] WorkQueueStatus ScheduleOnInterval(platform::hrt_abstime interval_us) noexcept;
