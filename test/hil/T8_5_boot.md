@@ -10,8 +10,8 @@ Record firmware commit, ESP-IDF version, board and module revisions, console log
 | NVS / parameter schema | NVS opens without erase; schema version checked; MAN_DEAD/MAN_EXPO/MAN_SLEW load or defaults persist; parameter values logged | pending |
 | WorkQueue startup | six runners start and attach; every runner registers with TWDT; injected runner failure rolls back prior runners | pending |
 | I²C and sensor drivers | MPU6050 interrupt, MS5611, VL53L0X and SHT30 initialize; per-device status and sample freshness logged | pending |
-| Module startup order | sensor validation → EKF → land detector → manual gate → Commander → FlightModeManager → control modules → internal allocator | pending |
-| Failure injection | fail each startup stage; all started modules/workers stop; no stale work remains; Arm stays inhibited | pending |
+| Module startup order | sensor workers and health monitor → manual-control gate → EKF → land detector → Commander → FlightModeManager → vehicle-control-mode → Position/Attitude/Rate control → internal allocator | pending |
+| Failure injection | fail each startup stage and inject a runner-stop timeout; verify all joinable workers stop, timed-out runners remain tracked, sensor drivers are not deinitialized while a runner may still use them, shutdown can be retried, no stale work remains and Arm stays inhibited | pending |
 | PWM/ESC output path | after T8.3 calibration only: four channels start at approved DISARMED pulse, with measured GPIO waveform; no propellers | blocked — calibration/HIL unavailable; output path intentionally not started |
 | Wi-Fi/DTLS and Android | after T8.4 secure provisioning: authenticated Android session, wrong-PSK/plaintext/replay/tamper rejection and reconnect | blocked — secure provisioning and physical radio test unavailable |
 | Task Watchdog | all required WorkQueue and supervisor tasks registered; induced hang is reported; reset policy verified against the physical actuator path | pending |
