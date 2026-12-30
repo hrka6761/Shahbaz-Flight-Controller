@@ -252,7 +252,12 @@ public:
 
     void tick(const FailsafeInput& input) noexcept
     {
-        failsafe_output_ = failsafe_.update(input);
+        if (armed_.armed) {
+            failsafe_output_ = failsafe_.update(input);
+        } else {
+            failsafe_.reset();
+            failsafe_output_ = FailsafeOutput{};
+        }
         status_.failsafe =
             failsafe_output_.state != FailsafeState::Normal ||
             actuator_fault_latched_;
