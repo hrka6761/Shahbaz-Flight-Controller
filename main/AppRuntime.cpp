@@ -141,6 +141,7 @@ esp_err_t AppRuntime::start() noexcept
     // different heap layout if the configured memory profile is absent.
     if (!esp_psram_is_initialized()) {
         ESP_LOGE(kTag, "PSRAM not initialized; flight modules remain stopped");
+        stop();
         return ESP_ERR_NOT_SUPPORTED;
     }
 
@@ -149,12 +150,14 @@ esp_err_t AppRuntime::start() noexcept
     const esp_err_t nvs_error = parameter_storage_.init();
     if (nvs_error != ESP_OK) {
         ESP_LOGE(kTag, "Parameter NVS init failed: %s", esp_err_to_name(nvs_error));
+        stop();
         return nvs_error;
     }
 
     const esp_err_t i2c_error = i2c_bus_.init(true);
     if (i2c_error != ESP_OK) {
         ESP_LOGE(kTag, "I2C bus init failed: %s", esp_err_to_name(i2c_error));
+        stop();
         return i2c_error;
     }
 
@@ -166,41 +169,41 @@ esp_err_t AppRuntime::start() noexcept
     const auto imu_init = imu_driver_.init();
     if (imu_init != drivers::mpu6050::MPU6050::Status::Ok) {
         ESP_LOGE(kTag, "MPU6050 initialization failed");
-        stop_sensor_workers();
+        stop();
         return ESP_FAIL;
     }
 
     using middleware::work_queue::WorkQueueStatus;
     if (imu_work_item_.start() != WorkQueueStatus::Ok) {
         ESP_LOGE(kTag, "MPU6050 WorkItem startup failed");
-        stop_sensor_workers();
+        stop();
         return ESP_FAIL;
     }
 
     const auto barometer_start = barometer_work_item_.start();
     if (barometer_start != decltype(barometer_start)::Ok) {
         ESP_LOGE(kTag, "MS5611 WorkItem startup failed");
-        stop_sensor_workers();
+        stop();
         return ESP_FAIL;
     }
 
     const auto range_start = range_work_item_.start();
     if (range_start != decltype(range_start)::Ok) {
         ESP_LOGE(kTag, "VL53L0X WorkItem startup failed");
-        stop_sensor_workers();
+        stop();
         return ESP_FAIL;
     }
 
     const auto hygrometer_start = hygrometer_work_item_.start();
     if (hygrometer_start != decltype(hygrometer_start)::Ok) {
         ESP_LOGE(kTag, "SHT30 WorkItem startup failed");
-        stop_sensor_workers();
+        stop();
         return ESP_FAIL;
     }
 
     if (sensor_health_work_item_.start() != WorkQueueStatus::Ok) {
         ESP_LOGE(kTag, "Sensor health WorkItem startup failed");
-        stop_sensor_workers();
+        stop();
         return ESP_FAIL;
     }
 
@@ -211,13 +214,40 @@ esp_err_t AppRuntime::start() noexcept
     return ESP_OK;
 }
 
+platform::hrt_abstime AppRuntime::clock_now(void*) noexcept
+{
+    return platform::hrt_absolute_time();
+}
+
+void AppRuntime::stop_sensor_workers() noexcept
+{
+    // All WorkQueue runners must be quiesced before touching a driver that
+    // may be used from its worker. MPU6050 specifically requires this order
+    // before disabling its data-ready interrupt and unregistering the ISR.
+    if (imu_initialized_) {
+        (void)imu_driver_.deinit();
+        imu_initialized_ = false;
+    }
+
+    (void)sensor_health_work_item_.stop();
+    (void)hygrometer_work_item_.stop();
+    (void)range_work_item_.stop();
+    (void)barometer_work_item_.stop();
+    (void)imu_work_item_.stop();
+    sensors_started_ = false;
+}
+
 void AppRuntime::stop() noexcept
 {
-    if (!started_) {
+    if (!started_ && started_runner_count_ == 0U) {
         return;
     }
+
+    // Stop periodic LED work first, then join every queue task so no worker
+    // can still access drivers or topics during teardown.
     (void)status_led_work_item_.stop();
     stop_started_runners();
+    stop_sensor_workers();
     started_ = false;
     platform_ready_ = false;
 }
