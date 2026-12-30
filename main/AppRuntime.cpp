@@ -558,7 +558,7 @@ esp_err_t AppRuntime::start_wifi_transport(
         return ESP_ERR_INVALID_STATE;
     }
 
-    const esp32s3::DtlsServerCallbacks callbacks{
+    const platform::esp32s3::DtlsServerCallbacks callbacks{
         &wifi_topic_bridge_,
         &WifiLinkTopicBridge::publish_manual_control,
         &WifiLinkTopicBridge::publish_vehicle_command,

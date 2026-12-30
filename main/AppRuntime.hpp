@@ -133,7 +133,7 @@ private:
     FlightTopics topics_;
     WifiLinkTopicBridge wifi_topic_bridge_;
     modules::wifi_link::WifiLink wifi_link_{};
-    esp32s3::DtlsServer dtls_server_;
+    platform::esp32s3::DtlsServer dtls_server_;
     WifiTelemetryWorkItem wifi_telemetry_work_item_;
     SensorIngress sensor_ingress_;
     middleware::parameters::ParameterRegistry<8U> parameter_registry_;
