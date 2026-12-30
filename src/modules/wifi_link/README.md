@@ -41,3 +41,6 @@ The ESP-IDF build now compiles this application core as a component, which verif
 ## Verification
 
 shahbaz_wifi_link_core_test covers invalid DTLS-session handles, heartbeat requirement, explicit owner claim, second-peer denial, control filtering, command acknowledgement, heartbeat expiry, transport close, fixed peer capacity and uncalibrated RSSI behavior. These Host tests do not prove DTLS operation or physical Wi-Fi behavior.
+
+
+Each newly granted control lease increments the monotonic `LinkStatus.control_lease_generation` (zero is reserved for uninitialized/legacy state). Repeated claims by the current owner do not increment it. Consumers use this generation to reset per-session command replay windows even if a reconnect reuses the same client ID or a transient `awaiting_takeover` snapshot is coalesced.

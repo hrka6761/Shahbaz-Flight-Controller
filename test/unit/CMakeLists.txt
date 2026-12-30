@@ -305,11 +305,17 @@ target_include_directories(shahbaz_health_checks_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/health_checks/include")
 
 shahbaz_add_unit_test(shahbaz_commander_test
-    SOURCES commander_test.cpp)
+    SOURCES commander_test.cpp
+    LIBRARIES Threads::Threads)
 target_include_directories(shahbaz_commander_test PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../msg"
+    "${CMAKE_CURRENT_LIST_DIR}/../../platform/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/uorb/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/middleware/work_queue/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/health_checks/include"
-    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/failsafe/include")
+    "${CMAKE_CURRENT_LIST_DIR}/../../src/modules/commander/failsafe/include"
+    "${CMAKE_CURRENT_LIST_DIR}/fakes")
 
 shahbaz_add_unit_test(shahbaz_mavlink_protocol_test
     SOURCES mavlink_protocol_test.cpp)

@@ -105,7 +105,11 @@ TEST(Messages, NewMessagesStartInvalidAndDisarmed)
     EXPECT_FALSE(shahbaz::msg::VehicleStatus{}.valid);
     EXPECT_FALSE(shahbaz::msg::VehicleControlMode{}.valid);
     EXPECT_FALSE(shahbaz::msg::FailsafeFlags{}.valid);
+    EXPECT_EQ(shahbaz::msg::FailsafeFlags{}.reason, shahbaz::msg::FailsafeReason::None);
+    EXPECT_FALSE(shahbaz::msg::FailsafeFlags{}.emergency_descent);
+    EXPECT_FALSE(shahbaz::msg::FailsafeFlags{}.tof_final_land);
     EXPECT_FALSE(shahbaz::msg::LinkStatus{}.valid);
+    EXPECT_EQ(shahbaz::msg::LinkStatus{}.control_lease_generation, 0U);
     EXPECT_FALSE(shahbaz::msg::LedControl{}.valid);
     EXPECT_FALSE(shahbaz::msg::ParameterUpdate{}.valid);
 }
@@ -209,6 +213,10 @@ TEST(Messages, AllUnavailableFloatingPointFieldsStartAsNan)
 
     const shahbaz::msg::VehicleCommand command{};
     expect_nan_array(command.param, 7U);
+
+    const shahbaz::msg::FailsafeFlags failsafe{};
+    expect_nan(failsafe.vertical_speed_setpoint_m_s);
+    expect_nan(failsafe.tof_distance_m);
 }
 
 TEST(Messages, InvalidFloatFieldsUseNanAndQuaternionResetUsesIdentity)

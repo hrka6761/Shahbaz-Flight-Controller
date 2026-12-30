@@ -329,6 +329,15 @@ struct VehicleControlMode final {
 };
 
 /** @brief Explicit safety-health flags consumed by Commander pre-arm checks. */
+enum class FailsafeReason : std::uint8_t {
+    None,
+    CommunicationsLoss,
+    BarometerFailure,
+    TofFailure,
+    ImuFailure,
+    BarometerAndTofFailure
+};
+
 struct FailsafeFlags final {
     std::uint64_t timestamp{0U}; ///< Monotonic publish time, microseconds.
     std::uint64_t timestamp_sample{0U}; ///< Monotonic originating sample time, microseconds.
@@ -337,6 +346,12 @@ struct FailsafeFlags final {
     bool link_lost{false}; ///< Valid heartbeat timeout exceeded.
     bool control_failure{false}; ///< Control/actuator path has failed.
     bool valid{false}; ///< False until the payload has been validated.
+    // Appended fields preserve offsets of the original message members.
+    FailsafeReason reason{FailsafeReason::None}; ///< Primary Commander reason.
+    bool emergency_descent{false}; ///< Use the NED-down speed setpoint below.
+    bool tof_final_land{false}; ///< Use the fresh ToF sample for final landing.
+    float vertical_speed_setpoint_m_s{kInvalidFloat}; ///< NED-down; positive is descent.
+    float tof_distance_m{kInvalidFloat}; ///< Fresh accepted range, metres.
 };
 
 /** @brief Authenticated link heartbeat and signal status. */
@@ -352,6 +367,8 @@ struct LinkStatus final {
     bool awaiting_takeover{false}; ///< Reconnection requires explicit user takeover.
     bool valid{false}; ///< False until the payload has been validated.
     std::uint64_t rssi_timestamp_sample{0U}; ///< Monotonic time of the latest measured RSSI, microseconds.
+    // Appended field: increments for each newly granted control lease.
+    std::uint32_t control_lease_generation{0U};
 };
 
 /** @brief Physical status LED request; red blinking denotes invalid/lost link. */
