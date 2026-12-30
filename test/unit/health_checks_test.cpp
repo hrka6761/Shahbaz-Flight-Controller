@@ -79,26 +79,31 @@ TEST(HealthChecks, RejectsStaleAndFutureSensorSamples)
 {
     HealthInputs input = healthy_inputs(300000U);
     input.imu.timestamp_sample = 1U;
-    EXPECT_NE(
-        HealthChecks{}.evaluate(input, 300000U).failures & StaleData, 0U);
+    const auto stale_imu = HealthChecks{}.evaluate(input, 300000U).failures;
+    EXPECT_NE(stale_imu & StaleData, 0U);
+    EXPECT_NE(stale_imu & ImuStale, 0U);
 
     input = healthy_inputs(300000U);
     input.tof.timestamp_sample = 300001U;
-    EXPECT_NE(
-        HealthChecks{}.evaluate(input, 300000U).failures & StaleData, 0U);
+    const auto future_tof = HealthChecks{}.evaluate(input, 300000U).failures;
+    EXPECT_NE(future_tof & StaleData, 0U);
+    EXPECT_NE(future_tof & TofStale, 0U);
 }
 
 TEST(HealthChecks, RejectsStaleOrFutureLinkSnapshot)
 {
     HealthInputs input = healthy_inputs(300000U);
     input.link.timestamp = 1U;
-    EXPECT_NE(
-        HealthChecks{}.evaluate(input, 300000U).failures & StaleData, 0U);
+    const auto stale_link = HealthChecks{}.evaluate(input, 300000U).failures;
+    EXPECT_NE(stale_link & StaleData, 0U);
+    EXPECT_NE(stale_link & LinkStale, 0U);
 
     input = healthy_inputs(300000U);
     input.link.timestamp_sample = 300001U;
-    EXPECT_NE(
-        HealthChecks{}.evaluate(input, 300000U).failures & StaleData, 0U);
+    const auto future_heartbeat =
+        HealthChecks{}.evaluate(input, 300000U).failures;
+    EXPECT_NE(future_heartbeat & StaleData, 0U);
+    EXPECT_NE(future_heartbeat & LinkStale, 0U);
 }
 
 TEST(HealthChecks, RejectsZeroMonotonicTime)
