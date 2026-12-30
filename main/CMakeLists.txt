@@ -8,6 +8,7 @@ idf_component_register(
         "../src/middleware/parameters/include"
         "../src/lib/drivers/include"
         "../src/drivers/lights/include"
+        "../src/drivers/pwm_out/include"
         "../src/drivers/imu/mpu6050/include"
         "../src/drivers/barometer/ms5611/include"
         "../src/drivers/distance_sensor/vl53l0x/include"
