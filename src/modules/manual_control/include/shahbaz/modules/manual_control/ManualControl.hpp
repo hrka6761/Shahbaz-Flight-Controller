@@ -82,13 +82,15 @@ public:
             return false;
         }
 
-        // A takeover request must accompany a fresh, valid command from the
-        // authenticated control owner. Invalid packets cannot clear the latch.
+        // WifiLink clears LinkStatus.awaiting_takeover only after its explicit
+        // MAV_CMD_USER_1 ownership claim is accepted. Require that pending state
+        // to have been observed before accepting the new owner's fresh command.
         if (awaiting_takeover_) {
-            if (!input.takeover_requested) {
+            if (!takeover_pending_seen_) {
                 return false;
             }
             awaiting_takeover_ = false;
+            takeover_pending_seen_ = false;
         }
 
         if (last_time_ != 0U && now_us < last_time_) {
