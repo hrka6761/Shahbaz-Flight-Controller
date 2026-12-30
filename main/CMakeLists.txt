@@ -12,8 +12,8 @@ idf_component_register(
         "../src/drivers/distance_sensor/vl53l0x/include"
         "../src/drivers/hygrometer/sht30/include"
         "../src/modules/sensors/include"
-        "../src/sensor_calibration/include"
-        "../src/math/include"
+        "../src/lib/sensor_calibration/include"
+        "../src/lib/mathlib/include"
     REQUIRES esp32s3_n16r8 esp32s3 esp_hw_support esp_psram heap
         wifi_link)
 
