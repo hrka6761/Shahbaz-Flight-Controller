@@ -50,11 +50,14 @@ public:
     [[nodiscard]] FailsafeOutput update(const FailsafeInput& input) noexcept
     {
         const bool tof_usable = tof_sample_usable(input);
-        if (!input.imu_valid) {
+
+        if (critical_latched_) {
             state_ = FailsafeState::CriticalUndefined;
-        } else if (!input.baro_valid && !input.tof_valid) {
-            // Simultaneous barometer and ToF failure is outside the v1
-            // automatic-response envelope; do not invent a motor action.
+        } else if (!input.imu_valid ||
+                   (!input.baro_valid && !input.tof_valid)) {
+            // IMU failure and simultaneous barometer/ToF failure have no
+            // approved automatic motor response in v1. Latch until disarm.
+            critical_latched_ = true;
             state_ = FailsafeState::CriticalUndefined;
         } else if (!input.baro_valid) {
             // Barometer failure is independent of the communications timer.
@@ -62,29 +65,40 @@ public:
             state_ = tof_usable
                 ? FailsafeState::TofFinalLand
                 : FailsafeState::BaroFailureDescend;
+        } else if (
+            state_ == FailsafeState::BaroFailureDescend ||
+            state_ == FailsafeState::TofFinalLand) {
+            // Once emergency landing has begun, do not silently cancel it
+            // because the barometer recovers. ToF validity is re-evaluated
+            // continuously; stale ToF returns to the descent-setpoint stage.
+            state_ = tof_usable
+                ? FailsafeState::TofFinalLand
+                : FailsafeState::BaroFailureDescend;
+        } else if (state_ == FailsafeState::LandAfterTimeout) {
+            // Landing after the five-minute deadline is latched until disarm.
         } else {
-            // If barometric validity returns, leave the sensor-specific
-            // emergency path and evaluate the independent link failsafe.
-            if (state_ == FailsafeState::BaroFailureDescend ||
-                state_ == FailsafeState::TofFinalLand) {
-                state_ = FailsafeState::Normal;
+            if (!comms_loss_latched_ && !input.heartbeat_valid &&
+                input.now >= input.last_heartbeat &&
+                (input.now - input.last_heartbeat) > kCommsLossTimeoutUs) {
+                comms_loss_latched_ = true;
+                hold_start_ = input.now;
             }
 
-            if (state_ == FailsafeState::Normal) {
-                if (!input.heartbeat_valid &&
-                    input.now >= input.last_heartbeat &&
-                    (input.now - input.last_heartbeat) > kCommsLossTimeoutUs) {
-                    state_ = FailsafeState::CommsLostHold;
-                    hold_start_ = input.now;
-                }
-            } else if (state_ == FailsafeState::CommsLostHold) {
+            if (comms_loss_latched_) {
                 if (input.heartbeat_valid && input.takeover &&
                     input.fresh_command) {
+                    comms_loss_latched_ = false;
+                    hold_start_ = 0U;
                     state_ = FailsafeState::Normal;
-                } else if (input.now >= hold_start_ &&
-                           (input.now - hold_start_) >= kLandingDelayUs) {
+                } else if (
+                    input.now >= hold_start_ &&
+                    (input.now - hold_start_) >= kLandingDelayUs) {
                     state_ = FailsafeState::LandAfterTimeout;
+                } else {
+                    state_ = FailsafeState::CommsLostHold;
                 }
+            } else {
+                state_ = FailsafeState::Normal;
             }
         }
 
@@ -101,11 +115,12 @@ public:
         }
         return output;
     }
-
     void reset() noexcept
     {
         state_ = FailsafeState::Normal;
         hold_start_ = 0U;
+        comms_loss_latched_ = false;
+        critical_latched_ = false;
     }
 
     [[nodiscard]] FailsafeState state() const noexcept { return state_; }
@@ -135,6 +150,8 @@ private:
 
     FailsafeState state_{FailsafeState::Normal};
     std::uint64_t hold_start_{0U};
+    bool comms_loss_latched_{false};
+    bool critical_latched_{false};
 };
 
 class Commander final {
