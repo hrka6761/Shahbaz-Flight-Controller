@@ -170,6 +170,7 @@ public:
         }
 
         const bool link_fresh = fresh_link(now_us);
+        update_takeover_sequence_window(link_fresh);
         const bool imu_fresh = fresh_imu(now_us);
         const bool air_fresh = fresh_air(now_us);
         const bool tof_fresh = fresh_tof(now_us);
@@ -345,6 +346,23 @@ private:
             manual_sample_.throttle >= 0.0F && manual_sample_.throttle <= 1.0F;
     }
 
+    void update_takeover_sequence_window(const bool link_fresh) noexcept
+    {
+        if (!link_fresh) {
+            return;
+        }
+        if (link_sample_.awaiting_takeover) {
+            takeover_pending_seen_ = true;
+        } else if (takeover_pending_seen_ &&
+                   link_sample_.active_client_id != 0U) {
+            // A fresh accepted claim starts a new command sequence space,
+            // even if the same physical client reconnected with the same ID.
+            last_command_client_id_ = 0U;
+            last_command_sequence_ = 0U;
+            takeover_pending_seen_ = false;
+        }
+    }
+
     [[nodiscard]] static bool fresh(
         const bool valid,
         const std::uint64_t timestamp_us,
@@ -512,6 +530,7 @@ private:
     std::uint32_t last_command_sequence_{0U};
     bool command_pending_{false};
     bool actuator_pending_{false};
+    bool takeover_pending_seen_{false};
 };
 
 } // namespace shahbaz::modules::commander
