@@ -295,3 +295,35 @@ TEST(Commander, ActuatorOutputFaultIsLatchedAndClearsOnlyAfterDisarm)
     EXPECT_FALSE(commander.status().failsafe);
     EXPECT_EQ(commander.failsafe_state(), FailsafeState::Normal);
 }
+
+TEST(CommanderFailsafe, LandAfterTimeoutRemainsLatchedUntilDisarm)
+{
+    FailsafeMachine failsafe;
+    FailsafeInput input{};
+    input.now = FailsafeMachine::kCommsLossTimeoutUs + 1U;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+
+    input.now = failsafe.hold_start() + FailsafeMachine::kLandingDelayUs;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::LandAfterTimeout);
+
+    input.heartbeat_valid = true;
+    input.takeover = true;
+    input.fresh_command = true;
+    input.now += 1000U;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::LandAfterTimeout);
+
+    failsafe.reset();
+    EXPECT_EQ(failsafe.state(), FailsafeState::Normal);
+}
+
+TEST(Commander, DisarmedVehicleDoesNotEnterFlightFailsafe)
+{
+    Commander commander;
+    FailsafeInput input{};
+    input.now = FailsafeMachine::kCommsLossTimeoutUs + 100U;
+    commander.tick(input);
+
+    EXPECT_FALSE(commander.status().failsafe);
+    EXPECT_EQ(commander.failsafe_state(), FailsafeState::Normal);
+    EXPECT_FALSE(commander.armed().armed);
+}
