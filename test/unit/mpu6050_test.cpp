@@ -153,7 +153,8 @@ TEST(MPU6050, InitializesExpectedRegisterSequenceAndParsesCoherentBurst)
 {
     MpuBus bus;
     shahbaz::test::FakeGpio gpio;
-    MPU6050 imu{bus, &gpio};
+    shahbaz::test::HostIsrCriticalSection isr_critical;
+    MPU6050 imu{bus, &gpio, 12U, MPU6050::kDefaultAddress, &isr_critical};
 
     ASSERT_EQ(imu.init(), Status::Ok);
     ASSERT_EQ(bus.write_count, 7U);
@@ -244,7 +245,8 @@ TEST(MPU6050WorkItem, RoutesDrdyToI2cQueueAndUsesPeriodicFallback)
 {
     MpuBus bus;
     shahbaz::test::FakeGpio gpio;
-    MPU6050 imu{bus, &gpio};
+    shahbaz::test::HostIsrCriticalSection isr_critical;
+    MPU6050 imu{bus, &gpio, 12U, MPU6050::kDefaultAddress, &isr_critical};
     ASSERT_EQ(imu.init(), Status::Ok);
 
     set_word(bus.sample, 4U, 4096);
@@ -252,7 +254,7 @@ TEST(MPU6050WorkItem, RoutesDrdyToI2cQueueAndUsesPeriodicFallback)
 
     shahbaz::test::HostMutex mutex;
     shahbaz::test::FakeClock clock;
-    WorkQueue queue{mutex};
+    WorkQueue queue{mutex, &isr_critical};
     shahbaz::test::HostTaskNotify wakeup;
     ASSERT_EQ(queue.attach_wakeup(wakeup), WorkQueueStatus::Ok);
 
