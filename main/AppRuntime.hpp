@@ -18,6 +18,7 @@
 #include "ControlAllocatorWorkItem.hpp"
 #include "ManualControlWorkItem.hpp"
 #include "VehicleControlModeWorkItem.hpp"
+#include "RuntimeMetrics.hpp"
 #include "shahbaz/middleware/parameters/ParameterRegistry.hpp"
 #include "shahbaz/modules/commander/CommanderModule.hpp"
 #include "shahbaz/modules/ekf/EkfModule.hpp"
@@ -53,6 +54,7 @@ public:
 
     [[nodiscard]] esp_err_t start() noexcept;
     void stop() noexcept;
+    void report_runtime_metrics() noexcept;
 
     [[nodiscard]] bool started() const noexcept { return started_; }
     [[nodiscard]] bool platform_ready() const noexcept { return platform_ready_; }
@@ -118,6 +120,7 @@ private:
     middleware::parameters::ParamFloat manual_deadzone_parameter_{};
     middleware::parameters::ParamFloat manual_expo_parameter_{};
     middleware::parameters::ParamFloat manual_slew_parameter_{};
+    RuntimeMetrics runtime_metrics_{};
 
     modules::flight_mode_manager::FlightModeManagerModuleConfig flight_mode_config_{};
     modules::mc_rate_control::RateControlModule::RuntimeConfig rate_control_config_{};
