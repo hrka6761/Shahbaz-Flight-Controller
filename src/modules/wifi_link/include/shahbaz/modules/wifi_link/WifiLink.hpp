@@ -475,6 +475,12 @@ private:
                 peer.heartbeat.fresh(peer.peer_id, now_us));
             if (result == ControlClaimResult::Granted ||
                 result == ControlClaimResult::AlreadyOwner) {
+                if (result == ControlClaimResult::Granted) {
+                    ++control_lease_generation_;
+                    if (control_lease_generation_ == 0U) {
+                        ++control_lease_generation_;
+                    }
+                }
                 awaiting_takeover_ = false;
                 send_ack(peer.peer_id, message, wire.command,
                          MAV_RESULT_ACCEPTED, callbacks);
@@ -575,6 +581,7 @@ private:
         status.active_client_id = sessions_.is_owner(peer.peer_id)
             ? peer.peer_id : 0U;
         status.awaiting_takeover = awaiting_takeover_;
+        status.control_lease_generation = control_lease_generation_;
         const std::uint64_t age = peer.heartbeat.age_us(now_us);
         if (age != std::numeric_limits<std::uint64_t>::max()) {
             status.comms_lost_ms = static_cast<std::uint32_t>(
@@ -617,6 +624,7 @@ private:
     std::uint64_t last_now_us_{0U};
     bool valid_config_{false};
     bool awaiting_takeover_{false};
+    std::uint32_t control_lease_generation_{0U};
 };
 
 } // namespace shahbaz::modules::wifi_link
