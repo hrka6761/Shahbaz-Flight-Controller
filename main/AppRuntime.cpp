@@ -81,8 +81,8 @@ AppRuntime::AppRuntime() noexcept
           flight_queue_, &clock_now, nullptr, topics_.vehicle_local_position,
           topics_.trajectory_setpoint, topics_.actuator_armed,
           topics_.vehicle_land_detected, topics_.vehicle_control_mode,
-          topics_.control_allocator_status, topics_.vehicle_attitude_setpoint,
-          topics_.vehicle_thrust_setpoint),
+          topics_.control_allocator_status, topics_.failsafe_flags,
+          topics_.vehicle_attitude_setpoint, topics_.vehicle_thrust_setpoint),
       attitude_control_module_(
           rate_queue_, &clock_now, nullptr, topics_.vehicle_attitude,
           topics_.vehicle_attitude_setpoint, topics_.actuator_armed,
