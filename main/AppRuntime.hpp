@@ -15,6 +15,16 @@
 #include "EspWorkQueueRunner.hpp"
 #include "FlightTopics.hpp"
 #include "StatusLedWorkItem.hpp"
+#include "ControlAllocatorWorkItem.hpp"
+#include "ManualControlWorkItem.hpp"
+#include "VehicleControlModeWorkItem.hpp"
+#include "shahbaz/modules/commander/CommanderModule.hpp"
+#include "shahbaz/modules/ekf/EkfModule.hpp"
+#include "shahbaz/modules/flight_mode_manager/FlightModeManagerModule.hpp"
+#include "shahbaz/modules/land_detector/LandDetectorModule.hpp"
+#include "shahbaz/modules/mc_att_control/AttitudeControlModule.hpp"
+#include "shahbaz/modules/mc_pos_control/PositionControlModule.hpp"
+#include "shahbaz/modules/mc_rate_control/RateControlModule.hpp"
 #include "SensorIngress.hpp"
 #include "SensorHealthWorkItem.hpp"
 #include "shahbaz/drivers/mpu6050/MPU6050.hpp"
@@ -56,6 +66,8 @@ private:
     static platform::hrt_abstime clock_now(void*) noexcept;
     [[nodiscard]] bool register_queues() noexcept;
     void stop_sensor_workers() noexcept;
+    void stop_modules() noexcept;
+    static void report_control_failure(void* context, bool failed, std::uint64_t now_us) noexcept;
     void stop_started_runners() noexcept;
 
     esp32s3::EspRtos rtos_{};
@@ -98,6 +110,22 @@ private:
     drivers::lights::StatusLeds status_leds_;
     FlightTopics topics_;
     SensorIngress sensor_ingress_;
+
+    modules::flight_mode_manager::FlightModeManagerModuleConfig flight_mode_config_{};
+    modules::mc_rate_control::RateControlModule::RuntimeConfig rate_control_config_{};
+    ControlAllocatorWorkItemConfig allocator_config_{};
+
+    ManualControlWorkItem manual_control_work_item_;
+    modules::ekf::EkfModule ekf_module_;
+    modules::land_detector::LandDetectorModule land_detector_module_;
+    modules::commander::CommanderModule commander_module_;
+    modules::flight_mode_manager::FlightModeManagerModule flight_mode_manager_module_;
+    VehicleControlModeWorkItem vehicle_control_mode_work_item_;
+    modules::mc_pos_control::PositionControlModule position_control_module_;
+    modules::mc_att_control::AttitudeControlModule attitude_control_module_;
+    modules::mc_rate_control::RateControlModule rate_control_module_;
+    ControlAllocatorWorkItem control_allocator_work_item_;
+
     drivers::mpu6050::MPU6050WorkItem imu_work_item_;
     drivers::ms5611::MS5611WorkItem barometer_work_item_;
     drivers::vl53l0x::VL53L0XWorkItem range_work_item_;
@@ -112,6 +140,17 @@ private:
     bool platform_ready_{false};
     bool imu_initialized_{false};
     bool sensors_started_{false};
+    bool manual_control_started_{false};
+    bool ekf_started_{false};
+    bool land_detector_started_{false};
+    bool commander_started_{false};
+    bool flight_mode_manager_started_{false};
+    bool vehicle_control_mode_started_{false};
+    bool position_control_started_{false};
+    bool attitude_control_started_{false};
+    bool rate_control_started_{false};
+    bool control_allocator_started_{false};
+    std::uint32_t control_fault_count_{0U};
 };
 
 } // namespace shahbaz::app
