@@ -201,7 +201,7 @@ TEST(Commander, ExplicitLandingDisarmsInSameTickAsConfirmedLanding)
 
     EXPECT_FALSE(commander.armed().armed);
     EXPECT_EQ(commander.status().arming_state, shahbaz::msg::ArmingState::Disarmed);
-    EXPECT_EQ(commander.status().nav_state, shahbaz::shahbaz::msg::NavState::Manual);
+    EXPECT_EQ(commander.status().nav_state, shahbaz::msg::NavState::Manual);
 }
 
 TEST(Commander, FlightTimeStartsAtLiftoffEdgeAndPersistsAfterLanding)
@@ -280,7 +280,7 @@ TEST(Commander, AutoTakeoffRequiresExplicitRequestAndEntersAltitudeHold)
     ASSERT_TRUE(commander.arm(healthy_result(), 10U));
 
     EXPECT_FALSE(commander.request_auto_takeoff(false));
-    EXPECT_EQ(commander.status().nav_state, shahbaz::shahbaz::msg::NavState::Manual);
+    EXPECT_EQ(commander.status().nav_state, shahbaz::msg::NavState::Manual);
     EXPECT_TRUE(commander.request_auto_takeoff(true));
     EXPECT_EQ(commander.status().nav_state, shahbaz::msg::NavState::AltitudeHold);
 }
