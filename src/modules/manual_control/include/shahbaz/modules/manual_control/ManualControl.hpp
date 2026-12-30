@@ -27,6 +27,9 @@ public:
     explicit ManualControl(const Config config = {}) noexcept
         : config_(config)
     {
+        last_.roll = 0.0F;
+        last_.pitch = 0.0F;
+        last_.yaw = 0.0F;
     }
 
     [[nodiscard]] bool process(
@@ -96,6 +99,9 @@ public:
             last_seq_ = 0U;
             last_time_ = 0U;
             last_ = msg::ManualControlSetpoint{};
+            last_.roll = 0.0F;
+            last_.pitch = 0.0F;
+            last_.yaw = 0.0F;
         }
 
         if (input.seq == 0U || input.seq <= last_seq_) {
