@@ -193,6 +193,7 @@ private:
     std::atomic<std::uint32_t> sequence_{0U};
     std::atomic<std::uint32_t> sample_count_{0U};
     std::atomic<std::uint32_t> last_period_us_{0U};
+    std::atomic<std::uint32_t> period_valid_{0U};
     std::atomic<std::uint32_t> last_execution_us_{0U};
     std::atomic<std::uint32_t> max_jitter_us_{0U};
     std::atomic<std::uint32_t> max_execution_us_{0U};
