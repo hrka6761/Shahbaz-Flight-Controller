@@ -5,6 +5,7 @@ idf_component_register(
         "../msg"
         "../src/middleware/uorb/include"
         "../src/middleware/work_queue/include"
+        "../src/middleware/parameters/include"
         "../src/lib/drivers/include"
         "../src/drivers/lights/include"
         "../src/drivers/imu/mpu6050/include"
