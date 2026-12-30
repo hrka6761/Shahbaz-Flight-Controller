@@ -38,7 +38,7 @@ WifiLinkCallbacks connect accepted ManualControlInput and VehicleCommand events 
 
 The ESP-IDF platform component now contains DtlsServer, which starts WPA2 SoftAP and an endpoint-bound UDP/DTLS 1.2 server when an application explicitly supplies provisioned credentials and calls start(). The server uses the approved DHE-PSK/AES-128-GCM/SHA-256 suite, RFC 3526 group 14, HelloVerify cookies, DTLS anti-replay and fixed-size per-peer queues. It passes plaintext to WifiLink only after authentication and binds each peer to its station IP/MAC and UDP source port. A single FreeRTOS task serializes all WifiLink and Mbed TLS state operations.
 
-This backend is deliberately not started from app_main: there is no approved credential-provisioning adapter or integrated system composition root yet. The official Android repository still needs the DTLS client and an interoperability test. ESP-IDF compile/link CI is not evidence of runtime Wi-Fi, successful handshake, RSSI support, real-time performance, or physical board behavior. The HIL procedure remains mandatory before T8.4 can pass.
+This backend is deliberately not started from app_main: there is no approved credential-provisioning adapter or integrated system composition root yet. The official Android repository now contains the DTLS 1.2/MAVLink transport client, and its Kotlin compile, unit tests, lint and assemble CI passed at commit `27ff4206166a84a7c3e34dd71b8b967553fc7e36`; cross-platform interoperability and physical HIL remain pending. ESP-IDF compile/link CI is not evidence of runtime Wi-Fi, successful handshake, RSSI support, real-time performance, or physical board behavior. The HIL procedure remains mandatory before T8.4 can pass.
 
 ## Verification
 

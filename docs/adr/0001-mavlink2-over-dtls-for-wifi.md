@@ -8,7 +8,7 @@
 
 نسخهٔ اول شهباز به ارتباط مستقیم Wi-Fi/UDP بین ESP32-S3 و اپلیکیشن Android نیاز دارد. الزامات محصول عبارت‌اند از کنترل انحصاری توسط یک گوشی، Heartbeat معتبر، تشخیص کیفیت سیگنال، فرمان دستی، فرمان‌های Arm/Takeoff/Land و تله‌متری با اعتبار صریح داده‌ها.
 
-پیاده‌سازی قبلی PR #26 یک قالب UDP، handshake و ترکیب رمزنگاری اختصاصی ایجاد می‌کرد. با وجود موفقیت CI، تست بردارهای استاندارد HMAC/PBKDF2/HKDF به‌تنهایی امنیت ترکیب پروتکل جدید را اثبات نمی‌کند. همچنین آن قالب هنوز با کلاینت Android آزمایش نشده است؛ مخزن رسمی Android فعلاً خالی است.
+پیاده‌سازی قبلی PR #26 یک قالب UDP، handshake و ترکیب رمزنگاری اختصاصی ایجاد می‌کرد. با وجود موفقیت CI، تست بردارهای استاندارد HMAC/PBKDF2/HKDF به‌تنهایی امنیت ترکیب پروتکل جدید را اثبات نمی‌کند. آن طراحی با ADR حاضر supersede شده است. مخزن رسمی Android اکنون یک کتابخانهٔ transport اولیه بر پایهٔ Bouncy Castle و MAVLink Kotlin دارد و CI آن سبز است؛ با این حال، هنوز handshake واقعی با ESP32-S3 و interoperability تأیید نشده است.
 
 ## تصمیم
 
@@ -80,7 +80,7 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 ### T8.4 — SoftAP، UDP و DTLS واقعی
 
-کلاس `DtlsPeerSession` در T7.1 handle امن مرز API را تعریف می‌کند. backend اولیهٔ `DtlsServer` در `platform/esp32s3/` روی شاخهٔ T8.4 افزوده شده است؛ این کد SoftAP WPA2، UDP endpoint routing، contextهای مستقل DTLS، cookie/anti-replay، suite و DHE group pinning و تحویل plaintext احرازشده را پیاده می‌کند. کد هنوز در CI build/Host tests تأیید نشده و در `app_main` فعال نیست؛ provisioner و composition root نیز باید جداگانه متصل شوند. کامپایل به‌تنهایی اثبات runtime یا امنیت عملی نیست.
+کلاس `DtlsPeerSession` در T7.1 handle امن مرز API را تعریف می‌کند. backend اولیهٔ `DtlsServer` در `platform/esp32s3/` روی شاخهٔ T8.4 افزوده شده است؛ این کد SoftAP WPA2، UDP endpoint routing، contextهای مستقل DTLS، cookie/anti-replay، suite و DHE group pinning و تحویل plaintext احرازشده را پیاده می‌کند. commit فعلی فریمور `d4d2aa180ce5aac3120a83f8c265b707dbe5417e` در CI با Host ASan/UBSan (378/378)، TSan (41/41) و ESP-IDF v5.4.4 ESP32-S3 build/firmware artifact با موفقیت تأیید شده است. کلاینت Android نیز در commit `27ff4206166a84a7c3e34dd71b8b967553fc7e36` ایجاد و CI آن شامل Kotlin compile، unit tests، lint و assemble با موفقیت اجرا شده است. هیچ‌یک از این build/testها اثبات handshake واقعی یا رفتار رادیویی نیستند. backend در `app_main` فعال نیست؛ provisioner و composition root باید جداگانه متصل شوند.
 
 - پیاده‌سازی SoftAP رمزدار، UDP peer management و DTLS 1.2 server در `platform/esp32s3/`؛ backend فعلی از یک socket مشترک و queue/context ثابت و مستقل برای هر endpoint استفاده می‌کند.
 - ارائهٔ یک secure peer transport به `wifi_link`؛ جزئیات socket/DTLS در ماژول policy قرار نمی‌گیرد.
@@ -90,7 +90,7 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 ### کلاینت Android
 
-مخزن رسمی کلاینت `hrka6761/Shahbaz-Android-Controller` هنوز شروع نشده است. هنگام شروع آن، از یک پیاده‌سازی Kotlin که MAVLink 2 را پشتیبانی می‌کند (مانند `mavlink-kotlin`) و کتابخانهٔ DTLS نگهداری‌شده (مانند Bouncy Castle) استفاده می‌شود. نسخه و artifact نهایی باید در Gradle resolve، روی Android build و با ESP-IDF interoperability test شود؛ ذکر کتابخانه در این ADR به‌معنای ادعای تست‌شدن روی اپ نیست.
+مخزن رسمی کلاینت `hrka6761/Shahbaz-Android-Controller` اکنون شاخهٔ `task/t8.4-dtls-android-client` و PR #1 دارد. کتابخانهٔ `transport` از Bouncy Castle 1.87 برای DTLS 1.2 و `mavlink-kotlin` 1.2.14 برای MAVLink common dialect استفاده می‌کند؛ suite روی `TLS_DHE_PSK_WITH_AES_128_GCM_SHA256` و گروه DH روی RFC 3526 MODP Group 14 pin شده‌اند. socket به Android `Network` انتخاب‌شده برای SoftAP bind می‌شود و fallback به شبکهٔ پیش‌فرض/plaintext ندارد. CI Android شامل Kotlin compile، unit tests، lint و assemble موفق است. این نتیجه فقط build و تست قرارداد است؛ تست روی گوشی فیزیکی و handshake واقعی با ESP32-S3 هنوز انجام نشده است.
 
 ## معیارهای پذیرش
 

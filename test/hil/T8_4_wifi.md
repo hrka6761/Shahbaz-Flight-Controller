@@ -29,6 +29,7 @@
 | F-10 | RSSI association | Compare per-peer RSSI reported by firmware with a calibrated independent measurement at fixed positions. | RSSI is assigned to the correct station; unavailable measurement is reported invalid/unknown, never fabricated as 0 dBm. | pending |
 | F-11 | Handshake/read timeout | Stop handshake mid-flight and separately stop application traffic after authentication. | Incomplete handshake is freed within configured deadline; idle authenticated peer is closed by the application timeout. | pending |
 | F-12 | Queue pressure | Sustain ingress above the configured service rate and record queue saturation. | Bounded memory; overload drops are counted/visible; no heap growth or cross-peer data leakage. | pending |
+| F-13 | Link status and LED response | With both peers connected, stop the control owner's heartbeat and separately disconnect Wi-Fi; then restore heartbeat/reconnect. | `LinkStatus` becomes invalid within the task's timeout; green LED is off and red LED blinks per the approved lights contract; recovery requires a fresh valid heartbeat/claim. RSSI Critical alone must not trigger Landing. | pending |
 
 ## Performance baseline
 
@@ -57,6 +58,6 @@ Send **1,000 timestamped application datagrams at 50 Hz** per test run. Repeat w
 
 ## Current blockers
 
-- Android client and cross-platform DTLS interoperability test are not yet in the official Android repository.
+- Android transport client has been implemented in the official repository (`hrka6761/Shahbaz-Android-Controller`, commit `27ff4206166a84a7c3e34dd71b8b967553fc7e36`) and its compile/unit/lint/assemble CI passed; cross-platform DTLS interoperability against the physical ESP32-S3 is not yet demonstrated.
 - No physical ESP32-S3 + Android HIL run has been executed in this environment.
 - Credential provisioning and final system composition-root/LED integration remain separate integration work.
