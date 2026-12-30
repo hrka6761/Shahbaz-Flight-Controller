@@ -24,6 +24,13 @@ public:
     {
     }
 
+    /** @brief Clear slew history whenever the actuator path is disarmed or invalid. */
+    void reset() noexcept
+    {
+        previous_.fill(0.0F);
+        initialized_ = false;
+    }
+
     [[nodiscard]] bool update(
         const msg::VehicleTorqueSetpoint& torque,
         const msg::VehicleThrustSetpoint& thrust,
