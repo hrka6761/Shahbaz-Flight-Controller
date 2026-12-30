@@ -5,7 +5,6 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +17,7 @@
 #include "shahbaz/middleware/work_queue/WorkQueue.hpp"
 #include "shahbaz/platform/gpio.hpp"
 #include "shahbaz/platform/hrt.hpp"
+#include "shahbaz/platform/rtos.hpp"
 
 namespace shahbaz::drivers::mpu6050 {
 
@@ -46,10 +46,12 @@ public:
         platform::I2cBus& bus,
         platform::Gpio* gpio = nullptr,
         const std::uint8_t interrupt_pin = 12U,
-        const std::uint8_t address = kDefaultAddress) noexcept
+        const std::uint8_t address = kDefaultAddress,
+        platform::IsrCriticalSection* const isr_critical_section = nullptr) noexcept
         : device_(bus, address),
           gpio_(gpio),
-          interrupt_pin_(interrupt_pin)
+          interrupt_pin_(interrupt_pin),
+          isr_critical_section_(isr_critical_section)
     {
     }
 
@@ -89,7 +91,7 @@ public:
             return Status::BusError;
         }
 
-        if (gpio_ != nullptr) {
+        if (gpio_ != nullptr && isr_critical_section_ != nullptr) {
             if (gpio_->configure(interrupt_pin_, platform::GpioDirection::Input) !=
                 platform::GpioStatus::Ok) {
                 return Status::GpioError;
@@ -121,7 +123,7 @@ public:
      */
     [[nodiscard]] Status deinit() noexcept
     {
-        data_ready_work_item_.store(nullptr, std::memory_order_release);
+        set_data_ready_work_item(nullptr);
         Status result = Status::Ok;
 
         if (interrupt_enabled_) {
@@ -140,16 +142,22 @@ public:
             }
         }
 
-        drdy_pending_.store(false, std::memory_order_release);
+        clear_data_ready_flag();
         initialized_ = false;
         return result;
     }
 
-    /** @brief Bind the work item before allowing DRDY to schedule it. */
+    /** @brief Bind the work item under the same port critical section used by the DRDY ISR. */
     void set_data_ready_work_item(
         middleware::work_queue::WorkItem* const work_item) noexcept
     {
-        data_ready_work_item_.store(work_item, std::memory_order_release);
+        if (isr_critical_section_ != nullptr) {
+            platform::IsrCriticalGuard guard(*isr_critical_section_);
+            data_ready_work_item_ = work_item;
+        } else {
+            // No GPIO ISR is registered without a critical-section provider.
+            data_ready_work_item_ = work_item;
+        }
     }
 
     [[nodiscard]] bool initialized() const noexcept { return initialized_; }
@@ -177,14 +185,13 @@ public:
 
         // Consume the event being serviced. An interrupt arriving during the
         // I2C transaction sets the flag again and is therefore not lost.
-        const bool servicing_data_ready =
-            drdy_pending_.exchange(false, std::memory_order_acq_rel);
+        const bool servicing_data_ready = take_data_ready_flag();
 
         std::uint8_t bytes[14U]{};
         if (device_.read_regs(reg::kAccelXoutH, bytes, sizeof(bytes)) !=
             platform::I2cStatus::Ok) {
             if (servicing_data_ready) {
-                drdy_pending_.store(true, std::memory_order_release);
+                restore_data_ready_flag();
             }
             return Status::BusError;
         }
@@ -212,7 +219,7 @@ public:
             accel = msg::SensorAccel{};
             gyro = msg::SensorGyro{};
             if (servicing_data_ready) {
-                drdy_pending_.store(true, std::memory_order_release);
+                restore_data_ready_flag();
             }
             return Status::InvalidSample;
         }
@@ -242,13 +249,17 @@ public:
 
     [[nodiscard]] bool data_ready() const noexcept
     {
-        return drdy_pending_.load(std::memory_order_acquire);
+        if (isr_critical_section_ != nullptr) {
+            platform::IsrCriticalGuard guard(*isr_critical_section_);
+            return drdy_pending_;
+        }
+        return drdy_pending_;
     }
 
     [[nodiscard]] std::uint32_t error_count() const noexcept
     {
         const std::uint32_t bus_errors = device_.error_count();
-        const std::uint32_t driver_errors = driver_errors_.load(std::memory_order_relaxed);
+        const std::uint32_t driver_errors = driver_errors_;
         const std::uint32_t maximum = std::numeric_limits<std::uint32_t>::max();
         return driver_errors > maximum - bus_errors ? maximum : bus_errors + driver_errors;
     }
@@ -256,11 +267,8 @@ public:
 private:
     void record_driver_error() noexcept
     {
-        std::uint32_t current = driver_errors_.load(std::memory_order_relaxed);
-        while (current != std::numeric_limits<std::uint32_t>::max() &&
-               !driver_errors_.compare_exchange_weak(
-                   current, current + 1U,
-                   std::memory_order_relaxed, std::memory_order_relaxed)) {
+        if (driver_errors_ != std::numeric_limits<std::uint32_t>::max()) {
+            ++driver_errors_;
         }
     }
 
@@ -283,9 +291,13 @@ private:
         if (self == nullptr) {
             return;
         }
-        self->drdy_pending_.store(true, std::memory_order_release);
-        auto* const work_item =
-            self->data_ready_work_item_.load(std::memory_order_acquire);
+        if (self->isr_critical_section_ == nullptr) {
+            return;
+        }
+        self->isr_critical_section_->enter_from_isr();
+        self->drdy_pending_ = true;
+        auto* const work_item = self->data_ready_work_item_;
+        self->isr_critical_section_->exit_from_isr();
         if (work_item != nullptr) {
             (void)work_item->ScheduleNowFromIsr();
         }
@@ -293,24 +305,58 @@ private:
 
     void rollback_isr_registration() noexcept
     {
-        data_ready_work_item_.store(nullptr, std::memory_order_release);
+        set_data_ready_work_item(nullptr);
         if (isr_registered_ && gpio_ != nullptr) {
             if (gpio_->unregister_isr(interrupt_pin_) == platform::GpioStatus::Ok) {
                 isr_registered_ = false;
             }
         }
-        drdy_pending_.store(false, std::memory_order_release);
+        clear_data_ready_flag();
+    }
+
+    [[nodiscard]] bool take_data_ready_flag() noexcept
+    {
+        if (isr_critical_section_ != nullptr) {
+            platform::IsrCriticalGuard guard(*isr_critical_section_);
+            const bool pending = drdy_pending_;
+            drdy_pending_ = false;
+            return pending;
+        }
+        const bool pending = drdy_pending_;
+        drdy_pending_ = false;
+        return pending;
+    }
+
+    void restore_data_ready_flag() noexcept
+    {
+        if (isr_critical_section_ != nullptr) {
+            platform::IsrCriticalGuard guard(*isr_critical_section_);
+            drdy_pending_ = true;
+        } else {
+            drdy_pending_ = true;
+        }
+    }
+
+    void clear_data_ready_flag() noexcept
+    {
+        if (isr_critical_section_ != nullptr) {
+            platform::IsrCriticalGuard guard(*isr_critical_section_);
+            drdy_pending_ = false;
+        } else {
+            drdy_pending_ = false;
+        }
     }
 
     I2CDevice device_;
     platform::Gpio* gpio_{nullptr};
     std::uint8_t interrupt_pin_{12U};
+    platform::IsrCriticalSection* isr_critical_section_{nullptr};
+    middleware::work_queue::WorkItem* data_ready_work_item_{nullptr};
     bool initialized_{false};
     bool interrupt_enabled_{false};
     bool isr_registered_{false};
-    std::atomic<bool> drdy_pending_{false};
-    std::atomic<middleware::work_queue::WorkItem*> data_ready_work_item_{nullptr};
-    std::atomic<std::uint32_t> driver_errors_{0U};
+    bool drdy_pending_{false};
+    std::uint32_t driver_errors_{0U};
 };
 
 } // namespace shahbaz::drivers::mpu6050
