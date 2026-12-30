@@ -144,6 +144,7 @@ TEST(Commander, ExplicitLandingDisarmsInSameTickAsConfirmedLanding)
     FailsafeInput input{};
     input.now = 20U;
     input.land_detected_valid = true;
+    input.heartbeat_valid = true;
     input.landed = true;
     commander.tick(input);
 
@@ -248,6 +249,7 @@ TEST(Commander, LedReflectsApplicationLinkAndFailsafeNotRssiThreshold)
     EXPECT_TRUE(commander.led_control().green_on);
     EXPECT_FALSE(commander.led_control().red_blink);
 
+    ASSERT_TRUE(commander.arm(healthy_result(), 115U));
     FailsafeInput input{};
     input.now = 120U;
     input.imu_valid = false;
