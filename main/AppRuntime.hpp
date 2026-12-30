@@ -15,6 +15,7 @@
 #include "EspWorkQueueRunner.hpp"
 #include "DtlsServer.hpp"
 #include "WifiTelemetryWorkItem.hpp"
+#include "WifiLinkTopicBridge.hpp"
 #include "FlightTopics.hpp"
 #include "StatusLedWorkItem.hpp"
 #include "ControlAllocatorWorkItem.hpp"
@@ -79,13 +80,6 @@ private:
     void stop_sensor_workers() noexcept;
     void stop_modules() noexcept;
     static void report_control_failure(void* context, bool failed, std::uint64_t now_us) noexcept;
-    static bool publish_wifi_manual_control(
-        void* context, const msg::ManualControlInput& input) noexcept;
-    static bool publish_wifi_vehicle_command(
-        void* context, const msg::VehicleCommand& command) noexcept;
-    static void publish_wifi_link_status(
-        void* context, std::uint32_t peer_id,
-        const msg::LinkStatus& status) noexcept;
     static bool queue_wifi_telemetry(
         void* context, const mavlink_message_t& message) noexcept;
     [[nodiscard]] esp_err_t load_parameters() noexcept;
@@ -133,6 +127,7 @@ private:
     esp32s3::EspPwmTimer pwm_timer_{};
     drivers::lights::StatusLeds status_leds_;
     FlightTopics topics_;
+    WifiLinkTopicBridge wifi_topic_bridge_;
     modules::wifi_link::WifiLink wifi_link_{};
     esp32s3::DtlsServer dtls_server_;
     WifiTelemetryWorkItem wifi_telemetry_work_item_;

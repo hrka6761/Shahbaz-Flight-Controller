@@ -43,6 +43,7 @@ AppRuntime::AppRuntime() noexcept
       hygrometer_driver_(i2c_bus_),
       status_leds_(gpio_),
       topics_(topic_data_mutex_, topic_callback_mutex_),
+      wifi_topic_bridge_(topics_),
       dtls_server_(wifi_link_),
       wifi_telemetry_work_item_(
           comms_queue_, &clock_now, nullptr, wifi_telemetry_mutex_, topics_,
@@ -557,10 +558,10 @@ esp_err_t AppRuntime::start_wifi_transport(
     }
 
     const esp32s3::DtlsServerCallbacks callbacks{
-        this,
-        &AppRuntime::publish_wifi_manual_control,
-        &AppRuntime::publish_wifi_vehicle_command,
-        &AppRuntime::publish_wifi_link_status
+        &wifi_topic_bridge_,
+        &WifiLinkTopicBridge::publish_manual_control,
+        &WifiLinkTopicBridge::publish_vehicle_command,
+        &WifiLinkTopicBridge::publish_link_status
     };
     const esp_err_t server_status =
         dtls_server_.start(credentials, callbacks, udp_port);
@@ -594,52 +595,6 @@ esp_err_t AppRuntime::stop_wifi_transport() noexcept
         return ESP_FAIL;
     }
     return dtls_server_.stop();
-}
-
-bool AppRuntime::publish_wifi_manual_control(
-    void* context, const msg::ManualControlInput& input) noexcept
-{
-    auto* const runtime = static_cast<AppRuntime*>(context);
-    return runtime != nullptr &&
-        runtime->topics_.manual_control_input.publish(input) != 0U;
-}
-
-bool AppRuntime::publish_wifi_vehicle_command(
-    void* context, const msg::VehicleCommand& command) noexcept
-{
-    auto* const runtime = static_cast<AppRuntime*>(context);
-    return runtime != nullptr &&
-        runtime->topics_.vehicle_command.publish(command) != 0U;
-}
-
-void AppRuntime::publish_wifi_link_status(
-    void* context, const std::uint32_t peer_id,
-    const msg::LinkStatus& status) noexcept
-{
-    auto* const runtime = static_cast<AppRuntime*>(context);
-    if (runtime == nullptr) {
-        return;
-    }
-
-    // Only the explicit control owner may satisfy Commander/ManualControl link
-    // health. An observer heartbeat must not mask an expired owner heartbeat.
-    if (peer_id != 0U && status.active_client_id == peer_id) {
-        (void)runtime->topics_.link_status.publish(status);
-        return;
-    }
-
-    // If the previous owner was released, publish the lost-link transition.
-    // Ignore a non-owner observer while another control lease is still active.
-    if (status.active_client_id == 0U && !status.heartbeat_valid) {
-        msg::LinkStatus disconnected = status;
-        disconnected.connected = false;
-        disconnected.heartbeat_valid = false;
-        disconnected.active_client_id = 0U;
-        disconnected.rssi_dbm = 0;
-        disconnected.rssi_timestamp_sample = 0U;
-        disconnected.signal_quality = msg::SignalQuality::Unknown;
-        (void)runtime->topics_.link_status.publish(disconnected);
-    }
 }
 
 bool AppRuntime::queue_wifi_telemetry(

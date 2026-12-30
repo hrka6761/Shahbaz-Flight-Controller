@@ -63,7 +63,7 @@ public:
 
     [[nodiscard]] middleware::work_queue::WorkQueueStatus start() noexcept
     {
-        if (!state_mutex_valid() || !ready()) {
+        if (!ready()) {
             return middleware::work_queue::WorkQueueStatus::InvalidArgument;
         }
         platform::LockGuard guard(state_mutex_);
@@ -75,21 +75,25 @@ public:
         const auto status = ScheduleOnInterval(kRunIntervalUs);
         if (status != middleware::work_queue::WorkQueueStatus::Ok) {
             active_ = false;
+            // A wake-notification failure may occur after the queue slot has
+            // been committed. Remove any such slot before returning failure.
+            (void)ScheduleClear();
         }
         return status;
     }
 
     [[nodiscard]] middleware::work_queue::WorkQueueStatus stop() noexcept
     {
-        if (!state_mutex_valid()) {
-            return middleware::work_queue::WorkQueueStatus::InvalidArgument;
-        }
         {
             platform::LockGuard guard(state_mutex_);
             active_ = false;
         }
-        // ScheduleClear also cancels a currently executing recurrence.
-        return ScheduleClear();
+        // ScheduleClear also cancels a currently executing recurrence. A
+        // never-started/already-stopped item is considered successfully stopped.
+        const auto status = ScheduleClear();
+        return status == middleware::work_queue::WorkQueueStatus::NotScheduled
+            ? middleware::work_queue::WorkQueueStatus::Ok
+            : status;
     }
 
     [[nodiscard]] bool ready() const noexcept
@@ -154,11 +158,6 @@ private:
     static constexpr std::uint64_t kDistanceIntervalUs = 30000ULL;
     static constexpr std::uint64_t kHygrometerIntervalUs = 100000ULL;
     static constexpr std::uint64_t kLinkIntervalUs = 100000ULL;
-
-    [[nodiscard]] bool state_mutex_valid() const noexcept
-    {
-        return true; // The supplied platform mutex is owned by AppRuntime.
-    }
 
     static void increment_saturating(std::uint32_t& value) noexcept
     {

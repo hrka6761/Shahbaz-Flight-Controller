@@ -69,6 +69,90 @@ msg::SensorCombined make_imu(const std::uint64_t timestamp)
     return imu;
 }
 
+TEST(WifiLinkTopicBridge, ObserverCannotKeepControllerLinkAlive)
+{
+    HostMutex topic_mutex;
+    HostMutex callback_mutex;
+    FlightTopics topics(topic_mutex, callback_mutex);
+    app::WifiLinkTopicBridge bridge(topics);
+    middleware::uorb::Subscription<msg::LinkStatus> subscription(topics.link_status);
+
+    msg::LinkStatus owner{};
+    owner.timestamp = 1000000U;
+    owner.timestamp_sample = 1000000U;
+    owner.active_client_id = 11U;
+    owner.connected = true;
+    owner.heartbeat_valid = true;
+    owner.valid = true;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 11U, owner);
+
+    msg::LinkStatus observed{};
+    ASSERT_TRUE(subscription.update(observed));
+    EXPECT_TRUE(observed.connected);
+    EXPECT_EQ(observed.active_client_id, 11U);
+
+    // WifiLink's observer status retains the current owner's ID but arrives
+    // under the observer's distinct authenticated peer token.
+    msg::LinkStatus observer = owner;
+    observer.timestamp = 1010000U;
+    observer.timestamp_sample = 1010000U;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 22U, observer);
+    EXPECT_FALSE(subscription.update(observed));
+
+    msg::LinkStatus owner_lost{};
+    owner_lost.timestamp = 2000000U;
+    owner_lost.active_client_id = 0U;
+    owner_lost.connected = false;
+    owner_lost.heartbeat_valid = false;
+    owner_lost.valid = true;
+    owner_lost.rssi_dbm = -45;
+    owner_lost.rssi_timestamp_sample = 1990000U;
+    owner_lost.signal_quality = msg::SignalQuality::Good;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 11U, owner_lost);
+
+    ASSERT_TRUE(subscription.update(observed));
+    EXPECT_FALSE(observed.connected);
+    EXPECT_FALSE(observed.heartbeat_valid);
+    EXPECT_EQ(observed.active_client_id, 0U);
+    EXPECT_EQ(observed.rssi_dbm, 0);
+    EXPECT_EQ(observed.rssi_timestamp_sample, 0U);
+    EXPECT_EQ(observed.signal_quality, msg::SignalQuality::Unknown);
+}
+
+TEST(WifiLinkTopicBridge, PublishesOnlyAuthenticatedAdapterInputs)
+{
+    HostMutex topic_mutex;
+    HostMutex callback_mutex;
+    FlightTopics topics(topic_mutex, callback_mutex);
+    app::WifiLinkTopicBridge bridge(topics);
+    middleware::uorb::Subscription<msg::ManualControlInput> manual_subscription(
+        topics.manual_control_input);
+    middleware::uorb::Subscription<msg::VehicleCommand> command_subscription(
+        topics.vehicle_command);
+
+    msg::ManualControlInput manual{};
+    manual.timestamp = 100U;
+    manual.timestamp_sample = 100U;
+    manual.valid = true;
+    EXPECT_TRUE(app::WifiLinkTopicBridge::publish_manual_control(&bridge, manual));
+
+    msg::VehicleCommand command{};
+    command.timestamp = 200U;
+    command.timestamp_sample = 200U;
+    command.valid = true;
+    EXPECT_TRUE(app::WifiLinkTopicBridge::publish_vehicle_command(&bridge, command));
+
+    msg::ManualControlInput observed_manual{};
+    msg::VehicleCommand observed_command{};
+    EXPECT_TRUE(manual_subscription.update(observed_manual));
+    EXPECT_TRUE(command_subscription.update(observed_command));
+    EXPECT_EQ(observed_manual.timestamp_sample, 100U);
+    EXPECT_EQ(observed_command.timestamp_sample, 200U);
+
+    EXPECT_FALSE(app::WifiLinkTopicBridge::publish_manual_control(nullptr, manual));
+    EXPECT_FALSE(app::WifiLinkTopicBridge::publish_vehicle_command(nullptr, command));
+}
+
 TEST(WifiTelemetryWorkItem, SendsFreshHeartbeatAndFlightTimeAndStopsCleanly)
 {
     FakeClock clock;
