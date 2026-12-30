@@ -38,7 +38,8 @@ AppRuntime::AppRuntime() noexcept
       imu_driver_(i2c_bus_, &gpio_, 12U, drivers::mpu6050::MPU6050::kDefaultAddress,
                    &i2c_isr_critical_),
       barometer_driver_(i2c_bus_),
-      range_driver_(i2c_bus_, &gpio_, 13U),
+      // GPIO13/XSHUT remains disconnected until the physical breakout wiring is verified.
+      range_driver_(i2c_bus_, nullptr),
       hygrometer_driver_(i2c_bus_),
       status_leds_(gpio_),
       topics_(topic_data_mutex_, topic_callback_mutex_),
@@ -281,7 +282,9 @@ esp_err_t AppRuntime::start() noexcept
         return parameter_error;
     }
 
-    const esp_err_t i2c_error = i2c_bus_.init(true);
+    // Do not add the ESP32-S3's weak internal pull-ups on top of unknown module pull-ups.
+    // T8.2 must measure the effective bus resistance/rise-time before selecting pull-up policy.
+    const esp_err_t i2c_error = i2c_bus_.init(false);
     if (i2c_error != ESP_OK) {
         ESP_LOGE(kTag, "I2C bus init failed: %s", esp_err_to_name(i2c_error));
         stop();

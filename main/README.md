@@ -14,10 +14,11 @@ All module objects and topic storage have static/fixed lifetime. Startup is fail
 
 ## Deliberately disabled pending hardware acceptance
 
-- **PWM/ESC:** EspPwmTimer and PwmOut are not started or configured. ESC frequency, disarmed pulse and idle/max calibration are not guessed. No motor output is enabled.
+- **PWM/ESC:** EspPwmTimer and PwmOut are not started or configured. ESC frequency, disarmed pulse and idle/max calibration are not guessed. No motor output is enabled. The LEDC backend now rejects pulse limits that cannot fit in one PWM period and preserves channel state after a failed stop so shutdown can be retried.
 - **Wi-Fi/DTLS:** the DTLS server and Wi-Fi link are not started from app_main. Secure credential provisioning/storage and a validated composition/lifecycle adapter remain prerequisites. The SoftAP passphrase is not stored in the unencrypted parameter NVS namespace.
 - **Arm:** IMU calibration and the barometer ground reference are not provisioned. The firmware must continue to reject Arm while the sensor/estimator health prerequisites are not met.
-- **Core affinity:** WorkQueue tasks currently use no fixed core affinity (-1). Do not claim control-loop Core 1 CPU headroom or absence of network interference before measuring the final ESP-IDF task topology on the actual board.
+- **Core affinity (T9.1 software setup):** `wq_rate` is pinned to Core 1; I²C, estimator, flight, communications and system runners are pinned to Core 0. ESP-IDF Wi-Fi, LwIP and the DTLS application worker are configured for Core 0. This is the intended software placement; actual task placement, Core 1 headroom and timing under RF load still require target measurements.
+- **Sensor bus:** internal I²C pull-ups are disabled by default until the total external pull-up network and rise time are measured. GPIO13/XSHUT is not driven until the actual VL53L0X breakout wiring is verified; the I²C backend reserves both documented strap addresses for MS5611 and SHT30.
 - **Physical operation:** no ESP32-S3 board, sensor-bus, LED, ESC, Wi-Fi/Android or 30-minute bench test has been run as part of this software work.
 
 ## Verification

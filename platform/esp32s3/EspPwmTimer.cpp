@@ -54,6 +54,11 @@ platform::PwmStatus EspPwmTimer::configure_channel(
         min_pulse_us == 0U || min_pulse_us > max_pulse_us) {
         return platform::PwmStatus::InvalidChannel;
     }
+    // A pulse must fit strictly inside one PWM period; reject impossible bounds
+    // before configuring the hardware timer/channel.
+    if (static_cast<std::uint64_t>(max_pulse_us) * frequency_hz >= 1000000ULL) {
+        return platform::PwmStatus::OutOfRange;
+    }
 
     if (timer_configured_ && frequency_hz_ != frequency_hz) {
         return platform::PwmStatus::HardwareError;
@@ -133,10 +138,13 @@ platform::PwmStatus EspPwmTimer::disable_channel(
     }
     const esp_err_t result = ledc_stop(
         LEDC_LOW_SPEED_MODE, ledc_channel(index), 0U);
+    if (result != ESP_OK) {
+        // Preserve the configured state so a caller can retry the stop instead
+        // of losing the only software handle to a channel that may still run.
+        return platform::PwmStatus::HardwareError;
+    }
     configured_[index] = false;
-    return result == ESP_OK
-        ? platform::PwmStatus::Ok
-        : platform::PwmStatus::HardwareError;
+    return platform::PwmStatus::Ok;
 }
 
 } // namespace shahbaz::esp32s3
