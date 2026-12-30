@@ -445,7 +445,7 @@ TEST(ModuleBase, EnforcesLifecycleAndAllowsRetryAfterStartFailure)
 }
 
 
-TEST(WorkQueue, IsrScheduleUsesAtomicPathAndCoalescesRepeatedEvents)
+TEST(WorkQueue, IsrScheduleUsesCriticalSectionAndCoalescesRepeatedEvents)
 {
     shahbaz::test::HostMutex mutex;
     shahbaz::test::HostIsrCriticalSection isr_critical;
