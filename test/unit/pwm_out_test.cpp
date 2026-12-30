@@ -51,7 +51,9 @@ public:
     PwmStatus disable_channel(const std::uint8_t channel) noexcept override
     {
         if (channel >= disabled.size()) return PwmStatus::InvalidChannel;
+        if (channel == fail_disable_channel) return PwmStatus::HardwareError;
         disabled[channel] = true;
+        configured[channel] = false;
         return PwmStatus::Ok;
     }
 
@@ -65,6 +67,7 @@ public:
     std::size_t configured_count{0U};
     std::size_t write_count{0U};
     std::uint8_t fail_channel{0xFFU};
+    std::uint8_t fail_disable_channel{0xFFU};
     bool configure_failure{false};
 };
 
@@ -288,14 +291,14 @@ TEST(PwmOut, ShutdownDisablesEveryChannelAndRetriesFailedChannel)
 {
     Fixture f;
     ASSERT_EQ(f.output.init(), Status::Ok);
-    f.pwm.fail_channel = 5U;
+    f.pwm.fail_disable_channel = 5U;
     EXPECT_EQ(f.output.shutdown(100U), Status::HardwareError);
     EXPECT_TRUE(f.pwm.disabled[4U]);
     EXPECT_FALSE(f.pwm.disabled[5U]);
     EXPECT_TRUE(f.pwm.disabled[6U]);
     EXPECT_TRUE(f.pwm.disabled[7U]);
 
-    f.pwm.fail_channel = 0xFFU;
+    f.pwm.fail_disable_channel = 0xFFU;
     EXPECT_EQ(f.output.shutdown(200U), Status::Ok);
     EXPECT_TRUE(f.pwm.disabled[5U]);
 }
