@@ -461,7 +461,7 @@ TEST(CommanderModule, PublishesHealthArmFailsafeAndTofHandoff)
     command_msg.timestamp = now;
     command_msg.timestamp_sample = now;
     command_msg.command = msg::VehicleCommandId::Arm;
-    command_msg.sequence = 1U;
+    command_msg.sequence = 10U;
     command_msg.source_client_id = 7U;
     command_msg.valid = true;
 
@@ -496,6 +496,47 @@ TEST(CommanderModule, PublishesHealthArmFailsafeAndTofHandoff)
     EXPECT_FALSE(flags_out.sensor_failure);
     EXPECT_FALSE(flags_out.link_lost);
     EXPECT_EQ(flags_out.reason, msg::FailsafeReason::None);
+
+    // The same client ID may reconnect with a new per-session command
+    // sequence space. The accepted takeover transition must reset replay
+    // tracking before a low sequence number is accepted.
+    clock.advance_us(10000U);
+    std::uint64_t takeover_now = clock.now();
+    link_msg.timestamp = link_msg.timestamp_sample = takeover_now;
+    link_msg.active_client_id = 0U;
+    link_msg.awaiting_takeover = true;
+    link_msg.connected = false;
+    link_msg.heartbeat_valid = false;
+    (void)link.publish(link_msg);
+    ASSERT_TRUE(queue.run_one(clock.now()));
+
+    clock.advance_us(10000U);
+    takeover_now = clock.now();
+    link_msg.timestamp = link_msg.timestamp_sample = takeover_now;
+    link_msg.active_client_id = 7U;
+    link_msg.awaiting_takeover = false;
+    link_msg.connected = true;
+    link_msg.heartbeat_valid = true;
+    command_msg.timestamp = command_msg.timestamp_sample = takeover_now;
+    command_msg.command = msg::VehicleCommandId::Disarm;
+    command_msg.sequence = 1U;
+    (void)link.publish(link_msg);
+    (void)command.publish(command_msg);
+    ASSERT_TRUE(queue.run_one(clock.now()));
+    ASSERT_EQ(armed.copy(armed_out, generation), middleware::uorb::TopicStatus::Ok);
+    EXPECT_FALSE(armed_out.armed);
+
+    clock.advance_us(10000U);
+    takeover_now = clock.now();
+    link_msg.timestamp = link_msg.timestamp_sample = takeover_now;
+    command_msg.timestamp = command_msg.timestamp_sample = takeover_now;
+    command_msg.command = msg::VehicleCommandId::Arm;
+    command_msg.sequence = 2U;
+    (void)link.publish(link_msg);
+    (void)command.publish(command_msg);
+    ASSERT_TRUE(queue.run_one(clock.now()));
+    ASSERT_EQ(armed.copy(armed_out, generation), middleware::uorb::TopicStatus::Ok);
+    EXPECT_TRUE(armed_out.armed);
 
     // Keep IMU, attitude, position, link and land detector fresh while the
     // barometer has failed and the last ToF sample ages out.
