@@ -84,11 +84,21 @@ private:
     static constexpr std::size_t kMaxStations = 2U;
     static constexpr std::size_t kRxDatagramQueueDepth = 4U;
     static constexpr std::size_t kTxDatagramQueueDepth = 8U;
-    // Bound ciphertext and plaintext reads to the configured path MTU.
-    // WifiLink independently rejects decrypted MAVLink payloads larger than
-    // kMaxWifiDatagramBytes; DTLS record overhead is not application data.
+    // A MAVLink 2 maximum packet is 287 bytes with the pinned c_library_v2
+    // dialect limits; WifiLink accepts four frames (1148 bytes) per datagram.
+    // DTLS 1.2 AES-GCM adds 13-byte record header + 8-byte explicit nonce +
+    // 16-byte tag, so the complete protected datagram remains below 1200.
     static constexpr std::uint16_t kPathMtuBytes = 1200U;
+    static constexpr std::size_t kDtlsRecordHeaderBytes = 13U;
+    static constexpr std::size_t kGcmExplicitNonceBytes = 8U;
+    static constexpr std::size_t kGcmTagBytes = 16U;
+    static constexpr std::size_t kDtlsRecordOverheadBytes =
+        kDtlsRecordHeaderBytes + kGcmExplicitNonceBytes + kGcmTagBytes;
     static constexpr std::size_t kMaxUdpDatagramBytes = kPathMtuBytes;
+    static_assert(
+        shahbaz::modules::wifi_link::kMaxWifiDatagramBytes +
+                kDtlsRecordOverheadBytes <= kPathMtuBytes,
+        "MAVLink plaintext bound plus DTLS AES-GCM record overhead exceeds path MTU");
     static constexpr std::uint64_t kHandshakeTimeoutUs = 10000000ULL;
     static constexpr std::uint64_t kPeerIdleTimeoutUs = 30000000ULL;
     static constexpr std::uint32_t kTaskStackBytes = 12288U;
