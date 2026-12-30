@@ -8,7 +8,7 @@
 
 نسخهٔ اول شهباز به ارتباط مستقیم Wi-Fi/UDP بین ESP32-S3 و اپلیکیشن Android نیاز دارد. الزامات محصول عبارت‌اند از کنترل انحصاری توسط یک گوشی، Heartbeat معتبر، تشخیص کیفیت سیگنال، فرمان دستی، فرمان‌های Arm/Takeoff/Land و تله‌متری با اعتبار صریح داده‌ها.
 
-پیاده‌سازی قبلی PR #26 یک قالب UDP، handshake و ترکیب رمزنگاری اختصاصی ایجاد می‌کرد. با وجود موفقیت CI، تست بردارهای استاندارد HMAC/PBKDF2/HKDF به‌تنهایی امنیت ترکیب پروتکل جدید را اثبات نمی‌کند. همچنین آن قالب هنوز با کلاینت Android آزمایش نشده است؛ مخزن رسمی Android فعلاً خالی است.
+پیاده‌سازی قبلی PR #26 یک قالب UDP، handshake و ترکیب رمزنگاری اختصاصی ایجاد می‌کرد. با وجود موفقیت CI، تست بردارهای استاندارد HMAC/PBKDF2/HKDF به‌تنهایی امنیت ترکیب پروتکل جدید را اثبات نمی‌کند. آن طراحی با ADR حاضر supersede شده است. مخزن رسمی Android اکنون یک کتابخانهٔ transport اولیه بر پایهٔ Bouncy Castle و MAVLink Kotlin دارد و CI آن سبز است؛ با این حال، هنوز handshake واقعی با ESP32-S3 و interoperability تأیید نشده است.
 
 ## تصمیم
 
@@ -41,13 +41,13 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 `TLS_DHE_PSK_WITH_AES_128_GCM_SHA256`
 
-این انتخاب باید در Build واقعی ESP-IDF v5.4.4 و کلاینت Android به‌صورت صریح محدود و مذاکره‌شدن همان suite در تست interoperability اثبات شود. در صورت ناسازگاری، suite جایگزین فقط با مستندات رسمی هر دو کتابخانه، تحلیل امنیتی و تست بین‌پلتفرمی پذیرفته می‌شود؛ مذاکره به cipher ناشناخته یا ناامن مجاز نیست.
+در backend ESP32 این suite به‌صورت صریح محدود شده است. DHE از گروه ثابت RFC 3526 / MODP Group 14 با اندازه 2048 بیت استفاده می‌کند؛ کلاینت Android باید دقیقاً همین suite و گروه را پشتیبانی کند. Build واقعی و مذاکرهٔ suite در تست بین‌پلتفرمی هنوز باید اثبات شود. در صورت ناسازگاری، suite جایگزین فقط با مستندات رسمی هر دو کتابخانه، تحلیل امنیتی و تست بین‌پلتفرمی پذیرفته می‌شود؛ مذاکره به cipher ناشناخته یا ناامن مجاز نیست.
 
 در ESP-IDF v5.4.4، گزینه‌های DTLS و PSK به‌صورت پیش‌فرض فعال نیستند. تنظیمات Mbed TLS باید صریح باشند و حداقل این قابلیت‌ها را پوشش دهند: DTLS 1.2، PSK modes، DHE-PSK، DHM و AES-GCM. پشتیبانی cookie/HelloVerify برای کاهش DoS، timeout/retransmission و anti-replay باید بر اساس API همان نسخه پیاده‌سازی و آزموده شود.
 
 ### 3. اعتبارنامه
 
-همان رمز WPA2 SoftAP برای PSK در DTLS استفاده می‌شود؛ رمز دوم از کاربر درخواست نمی‌شود. رمز باید ASCII و دارای entropy بالا باشد؛ رمز کوتاه یا انسانیِ قابل حدس، اعتبارنامهٔ مناسبی برای PSK نیست. مخزن Android باید همان رشته‌ای را که برای اتصال Wi-Fi استفاده می‌کند به کلاینت DTLS بدهد و آن را در حد امکان با Android Keystore محافظت کند. شناسهٔ دستگاه به‌عنوان PSK identity استفاده می‌شود، نه به‌عنوان secret.
+همان رمز WPA2 SoftAP برای PSK در DTLS استفاده می‌شود؛ رمز دوم از کاربر درخواست نمی‌شود. رمز باید ASCII قابل‌چاپ، با طول ۳۲ تا ۶۳ نویسه و entropy بالا باشد؛ طول به‌تنهایی entropy را ثابت نمی‌کند و provisioner باید آن را از CSPRNG تولید کند. backend فعلی این محدوده و charset را رد/قبول می‌کند، اما هنوز provisioner امن و storage/rotation آن به composition root متصل نشده است. مخزن Android باید همان رشته‌ای را که برای اتصال Wi-Fi استفاده می‌کند به کلاینت DTLS بدهد و آن را در حد امکان با Android Keystore محافظت کند. PSK identity در قرارداد backend فعلی به‌شکل `shahbaz:<device_id>` ساخته می‌شود؛ شناسهٔ دستگاه secret نیست و نباید به‌جای PSK استفاده شود.
 
 هیچ handshake سفارشی، nonce transcript، PBKDF/HKDF اختصاصی، HMAC packet tag یا الگوریتم رمزنگاری دست‌ساز در `wifi_link` ساخته نمی‌شود. الگوریتم‌ها و مدیریت کلید را کتابخانهٔ استاندارد DTLS انجام می‌دهد.
 
@@ -80,17 +80,17 @@ Cipher suite هدف برای ارزیابی بین دو پیاده‌سازی:
 
 ### T8.4 — SoftAP، UDP و DTLS واقعی
 
-کلاس `DtlsPeerSession` در T7.1 فقط handle امن در مرز API را تعریف می‌کند؛ `DtlsServer` تولیدی هنوز در T8.4 ساخته نشده است. component `wifi_link` اکنون در ESP-IDF v5.4.4 build graph قرار دارد و `WifiLink.cpp` همراه encoderهای MAVLink کامپایل و به‌صورت `libwifi_link.a` لینک می‌شود؛ compile-time probe فقط سازگاری header/toolchain و اندازهٔ ثابت هسته را بررسی می‌کند. این probe در runtime فراخوانی نمی‌شود و اثبات اجرای Wi-Fi، SoftAP یا DTLS نیست.
+کلاس `DtlsPeerSession` در T7.1 handle امن مرز API را تعریف می‌کند. backend اولیهٔ `DtlsServer` در `platform/esp32s3/` روی شاخهٔ T8.4 افزوده شده است؛ این کد SoftAP WPA2، UDP endpoint routing، contextهای مستقل DTLS، cookie/anti-replay، suite و DHE group pinning و تحویل plaintext احرازشده را پیاده می‌کند. commit فعلی فریمور `d4d2aa180ce5aac3120a83f8c265b707dbe5417e` در CI با Host ASan/UBSan (378/378)، TSan (41/41) و ESP-IDF v5.4.4 ESP32-S3 build/firmware artifact با موفقیت تأیید شده است. کلاینت Android نیز در commit `007315595955a342782b4273c0b539a483490b77` ایجاد و CI آن شامل Kotlin compile، unit tests، lint و assemble با موفقیت اجرا شده است. هیچ‌یک از این build/testها اثبات handshake واقعی یا رفتار رادیویی نیستند. backend در `app_main` فعال نیست؛ provisioner و composition root باید جداگانه متصل شوند.
 
-- پیاده‌سازی SoftAP رمزدار، UDP peer management و DTLS 1.2 server در `platform/esp32s3/`.
+- پیاده‌سازی SoftAP رمزدار، UDP peer management و DTLS 1.2 server در `platform/esp32s3/`؛ backend فعلی از یک socket مشترک و queue/context ثابت و مستقل برای هر endpoint استفاده می‌کند.
 - ارائهٔ یک secure peer transport به `wifi_link`؛ جزئیات socket/DTLS در ماژول policy قرار نمی‌گیرد.
-- فعال‌سازی پیکربندی Mbed TLS مورد نیاز در ESP-IDF v5.4.4.
-- تست‌های handshake، PSK اشتباه، datagram دست‌کاری‌شده، replay، packet loss، timeout، دو peer و اندازه‌گیری CPU/RAM/latency.
+- فعال‌سازی پیکربندی Mbed TLS مورد نیاز در ESP-IDF v5.4.4؛ DTLS 1.2، PSK، DHE-PSK، DHM، AES-GCM و TLS server role به‌صورت explicit در `sdkconfig.defaults` تنظیم شده‌اند.
+- تست‌های handshake، PSK اشتباه، datagram دست‌کاری‌شده، replay، packet loss، timeout، دو peer و اندازه‌گیری CPU/RAM/latency؛ فرم تفصیلی در `test/hil/T8_4_wifi.md` ثبت شده است و هنوز pending است.
 - interoperability با Android client باید قبل از اعلام تکمیل T8.4 اثبات شود.
 
 ### کلاینت Android
 
-مخزن رسمی کلاینت `hrka6761/Shahbaz-Android-Controller` هنوز شروع نشده است. هنگام شروع آن، از یک پیاده‌سازی Kotlin که MAVLink 2 را پشتیبانی می‌کند (مانند `mavlink-kotlin`) و کتابخانهٔ DTLS نگهداری‌شده (مانند Bouncy Castle) استفاده می‌شود. نسخه و artifact نهایی باید در Gradle resolve، روی Android build و با ESP-IDF interoperability test شود؛ ذکر کتابخانه در این ADR به‌معنای ادعای تست‌شدن روی اپ نیست.
+مخزن رسمی کلاینت `hrka6761/Shahbaz-Android-Controller` اکنون شاخهٔ `task/t8.4-dtls-android-client` و PR #1 دارد. کتابخانهٔ `transport` از Bouncy Castle 1.87 برای DTLS 1.2 و `mavlink-kotlin` 1.2.14 برای MAVLink common dialect استفاده می‌کند؛ suite روی `TLS_DHE_PSK_WITH_AES_128_GCM_SHA256` و گروه DH روی RFC 3526 MODP Group 14 pin شده‌اند. socket به Android `Network` انتخاب‌شده برای SoftAP bind می‌شود و fallback به شبکهٔ پیش‌فرض/plaintext ندارد. CI Android run `52715313800` روی commit `c465953707c4c0f5e29fe7dd988d6ba204c61387` شامل Kotlin compile، unit tests، lint، assemble و cross-library DTLS loopback همگی موفق است. تست loopback handshake و تبادل application data رمز‌شده را بین Bouncy Castle و `ssl_server2` از همان Mbed TLS commit قفل‌شده در ESP-IDF v5.4.4 تأیید کرد؛ این نتیجه اثبات runtime روی برد یا interoperability رادیویی نیست. در teardown ابتدا DTLS close_notify ارسال و سپس UDP socket بسته می‌شود. تست روی گوشی فیزیکی و handshake واقعی با ESP32-S3 هنوز انجام نشده است.
 
 ## معیارهای پذیرش
 

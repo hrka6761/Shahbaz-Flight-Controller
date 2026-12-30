@@ -259,36 +259,6 @@ TEST(WifiLink, RequiresFreshHeartbeatAndExplicitClaimBeforeControl)
     EXPECT_FALSE(link.awaiting_takeover());
 }
 
-TEST(WifiLink, ControlLeaseGenerationChangesOnlyForNewGrantedLease)
-{
-    auto link = make_link();
-    Capture capture{};
-    const auto callbacks = callbacks_for(capture);
-
-    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
-    receive(link, 10U, make_claim(), 1000100U, callbacks);
-    auto status = link.link_status(10U, 1000200U);
-    ASSERT_TRUE(status.valid);
-    EXPECT_EQ(status.control_lease_generation, 1U);
-
-    // Repeating the claim while still owner does not create a new lease.
-    receive(link, 10U, make_claim(), 1000300U, callbacks);
-    status = link.link_status(10U, 1000400U);
-    EXPECT_EQ(status.control_lease_generation, 1U);
-
-    link.transport_closed(10U, 1000500U, callbacks);
-    EXPECT_TRUE(link.awaiting_takeover());
-
-    // A reconnect reusing the same peer ID still receives a new generation.
-    receive(link, 10U, make_heartbeat(), 1000600U, callbacks);
-    receive(link, 10U, make_claim(), 1000700U, callbacks);
-    status = link.link_status(10U, 1000800U);
-    EXPECT_TRUE(status.valid);
-    EXPECT_EQ(status.active_client_id, 10U);
-    EXPECT_FALSE(status.awaiting_takeover);
-    EXPECT_EQ(status.control_lease_generation, 2U);
-}
-
 TEST(WifiLink, BindsMavlinkSourceIdentityToAuthenticatedDtlsPeer)
 {
     auto link = make_link();
@@ -491,6 +461,36 @@ TEST(WifiLink, ExpiresRssiMeasurementIndependentlyFromHeartbeat)
 }
 
 
+TEST(WifiLink, ReceiveTrafficDoesNotRefreshSampledRssiTimestamp)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+    const auto session = make_dtls_peer(10U);
+    const WireFrame heartbeat = make_heartbeat();
+
+    auto result = link.receive_with_rssi_sample(
+        session, -55, true, 1000000U,
+        heartbeat.bytes.data(), heartbeat.length, 1000000U, callbacks);
+    EXPECT_EQ(result.status, WifiLinkReceiveStatus::Accepted);
+
+    result = link.receive_with_rssi_sample(
+        session, -55, true, 1000000U,
+        heartbeat.bytes.data(), heartbeat.length, 1200000U, callbacks);
+    EXPECT_EQ(result.status, WifiLinkReceiveStatus::Accepted);
+
+    auto status = link.link_status(10U, 1200000U);
+    EXPECT_EQ(status.rssi_timestamp_sample, 1000000U);
+    EXPECT_EQ(status.rssi_dbm, -55);
+    EXPECT_NE(status.signal_quality, shahbaz::msg::SignalQuality::Unknown);
+
+    link.tick(1250001U, callbacks);
+    status = link.link_status(10U, 1250001U);
+    EXPECT_EQ(status.rssi_timestamp_sample, 1000000U);
+    EXPECT_EQ(status.signal_quality, shahbaz::msg::SignalQuality::Unknown);
+    EXPECT_EQ(status.rssi_dbm, 0);
+}
+
 TEST(WifiLink, SendsPeerSpecificRssiOnlyToItsOwningStation)
 {
     auto link = make_link();
@@ -545,3 +545,35 @@ TEST(WifiLink, BroadcastRejectsNonV2OrForeignSystemTelemetry)
     invalid.len = 10U;
     EXPECT_EQ(link.broadcast_telemetry(invalid, 1000100U, callbacks), 0U);
 }
+
+
+TEST(WifiLink, ControlLeaseGenerationChangesOnlyForNewGrantedLease)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_heartbeat(), 1000000U, callbacks);
+    receive(link, 10U, make_claim(), 1000100U, callbacks);
+    auto status = link.link_status(10U, 1000200U);
+    ASSERT_TRUE(status.valid);
+    EXPECT_EQ(status.control_lease_generation, 1U);
+
+    // Repeating the claim while still owner does not create a new lease.
+    receive(link, 10U, make_claim(), 1000300U, callbacks);
+    status = link.link_status(10U, 1000400U);
+    EXPECT_EQ(status.control_lease_generation, 1U);
+
+    link.transport_closed(10U, 1000500U, callbacks);
+    EXPECT_TRUE(link.awaiting_takeover());
+
+    // A reconnect reusing the same peer ID still receives a new generation.
+    receive(link, 10U, make_heartbeat(), 1000600U, callbacks);
+    receive(link, 10U, make_claim(), 1000700U, callbacks);
+    status = link.link_status(10U, 1000800U);
+    EXPECT_TRUE(status.valid);
+    EXPECT_EQ(status.active_client_id, 10U);
+    EXPECT_FALSE(status.awaiting_takeover);
+    EXPECT_EQ(status.control_lease_generation, 2U);
+}
+

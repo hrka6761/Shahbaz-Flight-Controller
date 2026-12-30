@@ -159,40 +159,38 @@ public:
         const std::uint64_t received_at_us,
         const WifiLinkCallbacks& callbacks) noexcept
     {
-        if (!valid_config_) {
-            return {WifiLinkReceiveStatus::InvalidConfiguration, 0U};
-        }
-        const std::uint32_t peer_id = dtls_peer.id();
-        if (peer_id == 0U) {
-            return {WifiLinkReceiveStatus::InvalidPeerSession, 0U};
-        }
-        if (datagram == nullptr || length == 0U || received_at_us == 0U) {
-            return {WifiLinkReceiveStatus::InvalidArgument, 0U};
-        }
-        if (length > kMaxWifiDatagramBytes) {
-            return {WifiLinkReceiveStatus::DatagramTooLarge, 0U};
-        }
+        return receive_impl(
+            dtls_peer, rssi_dbm, true, rssi_valid,
+            rssi_valid ? received_at_us : 0U,
+            datagram, length, received_at_us, callbacks);
+    }
 
-        PeerState* peer = find_peer(peer_id);
-        if (peer == nullptr) {
-            peer = allocate_peer(peer_id);
-        }
-        if (peer == nullptr) {
-            return {WifiLinkReceiveStatus::PeerCapacityExceeded, 0U};
-        }
-
-        peer->rssi_dbm = rssi_dbm;
-        peer->rssi_valid = rssi_valid;
-        if (rssi_valid) {
-            peer->rssi_timestamp_sample_us = received_at_us;
-        }
-
-        DispatchContext dispatch{this, peer, received_at_us, &callbacks};
-        const std::size_t parsed = peer->parser.feed(
-            datagram, length, &WifiLink::dispatch_message, &dispatch);
-        last_now_us_ = received_at_us;
-        publish_status(*peer, received_at_us, callbacks);
-        return {WifiLinkReceiveStatus::Accepted, parsed};
+    /**
+     * @brief Receive authenticated plaintext while preserving the RSSI sample time.
+     *
+     * A transport may sample station RSSI less often than it receives UDP
+     * datagrams. Pass the original monotonic sample timestamp on each datagram;
+     * this prevents network traffic from making an old radio measurement look
+     * new. If no valid sample is available, the previous sample ages naturally.
+     */
+    [[nodiscard]] WifiLinkReceiveResult receive_with_rssi_sample(
+        const DtlsPeerSession& dtls_peer,
+        const std::int8_t rssi_dbm,
+        const bool rssi_sample_valid,
+        const std::uint64_t rssi_timestamp_sample_us,
+        const std::uint8_t* datagram,
+        const std::size_t length,
+        const std::uint64_t received_at_us,
+        const WifiLinkCallbacks& callbacks) noexcept
+    {
+        const bool update_rssi =
+            rssi_sample_valid && rssi_timestamp_sample_us != 0U &&
+            received_at_us != 0U &&
+            rssi_timestamp_sample_us <= received_at_us;
+        return receive_impl(
+            dtls_peer, rssi_dbm, update_rssi, rssi_sample_valid,
+            rssi_timestamp_sample_us,
+            datagram, length, received_at_us, callbacks);
     }
 
     /** @brief Expire stale GCS heartbeats and publish current status for peers. */
@@ -319,6 +317,55 @@ private:
         std::uint64_t received_at_us{0U};
         const WifiLinkCallbacks* callbacks{nullptr};
     };
+
+    [[nodiscard]] WifiLinkReceiveResult receive_impl(
+        const DtlsPeerSession& dtls_peer,
+        const std::int8_t rssi_dbm,
+        const bool update_rssi,
+        const bool rssi_valid,
+        const std::uint64_t rssi_timestamp_sample_us,
+        const std::uint8_t* datagram,
+        const std::size_t length,
+        const std::uint64_t received_at_us,
+        const WifiLinkCallbacks& callbacks) noexcept
+    {
+        if (!valid_config_) {
+            return {WifiLinkReceiveStatus::InvalidConfiguration, 0U};
+        }
+        const std::uint32_t peer_id = dtls_peer.id();
+        if (peer_id == 0U) {
+            return {WifiLinkReceiveStatus::InvalidPeerSession, 0U};
+        }
+        if (datagram == nullptr || length == 0U || received_at_us == 0U) {
+            return {WifiLinkReceiveStatus::InvalidArgument, 0U};
+        }
+        if (length > kMaxWifiDatagramBytes) {
+            return {WifiLinkReceiveStatus::DatagramTooLarge, 0U};
+        }
+
+        PeerState* peer = find_peer(peer_id);
+        if (peer == nullptr) {
+            peer = allocate_peer(peer_id);
+        }
+        if (peer == nullptr) {
+            return {WifiLinkReceiveStatus::PeerCapacityExceeded, 0U};
+        }
+
+        if (update_rssi &&
+            rssi_timestamp_sample_us >= peer->rssi_timestamp_sample_us) {
+            peer->rssi_dbm = rssi_dbm;
+            peer->rssi_valid = rssi_valid;
+            peer->rssi_timestamp_sample_us =
+                rssi_valid ? rssi_timestamp_sample_us : 0U;
+        }
+
+        DispatchContext dispatch{this, peer, received_at_us, &callbacks};
+        const std::size_t parsed = peer->parser.feed(
+            datagram, length, &WifiLink::dispatch_message, &dispatch);
+        last_now_us_ = received_at_us;
+        publish_status(*peer, received_at_us, callbacks);
+        return {WifiLinkReceiveStatus::Accepted, parsed};
+    }
 
     [[nodiscard]] bool outbound_message_valid(
         const mavlink_message_t& message,
