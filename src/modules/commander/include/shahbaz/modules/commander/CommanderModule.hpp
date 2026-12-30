@@ -187,10 +187,13 @@ public:
         health_input.position.valid = position_fresh;
         health_input.position.z_valid = position_fresh;
         health_input.position.vz_valid = position_fresh;
+        const bool owner_link =
+            link_fresh && link_sample_.active_client_id != 0U &&
+            !link_sample_.awaiting_takeover;
         health_input.link.valid = link_fresh;
-        health_input.link.connected = link_fresh && link_sample_.connected;
+        health_input.link.connected = owner_link && link_sample_.connected;
         health_input.link.heartbeat_valid =
-            link_fresh && link_sample_.heartbeat_valid;
+            owner_link && link_sample_.heartbeat_valid;
         const HealthResult health = health_checks_.evaluate(health_input, now_us);
 
         process_command(now_us, health, link_fresh);
@@ -199,12 +202,10 @@ public:
         failsafe_input.now = now_us;
         failsafe_input.last_heartbeat = link_sample_.timestamp_sample;
         failsafe_input.heartbeat_valid =
-            link_fresh && link_sample_.heartbeat_valid &&
+            owner_link && link_sample_.heartbeat_valid &&
             link_sample_.timestamp_sample != 0U &&
             link_sample_.timestamp_sample <= now_us;
-        failsafe_input.takeover =
-            link_fresh && link_sample_.active_client_id != 0U &&
-            !link_sample_.awaiting_takeover;
+        failsafe_input.takeover = owner_link;
         failsafe_input.fresh_command = fresh_manual(now_us);
         failsafe_input.imu_valid = imu_fresh;
         failsafe_input.baro_valid = air_fresh;
@@ -217,7 +218,11 @@ public:
         failsafe_input.landed = land_sample_.landed;
 
         commander_.tick(failsafe_input);
-        commander_.update_led(link_sample_, now_us);
+        msg::LinkStatus led_link = link_sample_;
+        led_link.valid = link_fresh;
+        led_link.connected = owner_link && link_sample_.connected;
+        led_link.heartbeat_valid = owner_link && link_sample_.heartbeat_valid;
+        commander_.update_led(led_link, now_us);
         publish_outputs(now_us);
         schedule_next();
     }
