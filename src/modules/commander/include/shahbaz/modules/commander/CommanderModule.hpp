@@ -351,12 +351,24 @@ private:
         if (!link_fresh) {
             return;
         }
+        if (link_sample_.control_lease_generation != 0U) {
+            if (link_sample_.control_lease_generation !=
+                last_control_lease_generation_) {
+                // Generation is authoritative even if a brief pending
+                // snapshot was coalesced before this WorkItem ran.
+                last_control_lease_generation_ =
+                    link_sample_.control_lease_generation;
+                last_command_client_id_ = 0U;
+                last_command_sequence_ = 0U;
+                takeover_pending_seen_ = false;
+            }
+            return;
+        }
         if (link_sample_.awaiting_takeover) {
             takeover_pending_seen_ = true;
         } else if (takeover_pending_seen_ &&
                    link_sample_.active_client_id != 0U) {
-            // A fresh accepted claim starts a new command sequence space,
-            // even if the same physical client reconnected with the same ID.
+            // Compatibility fallback for Host fixtures without generation.
             last_command_client_id_ = 0U;
             last_command_sequence_ = 0U;
             takeover_pending_seen_ = false;
@@ -528,6 +540,7 @@ private:
     msg::ActuatorOutputStatus actuator_sample_{};
     std::uint32_t last_command_client_id_{0U};
     std::uint32_t last_command_sequence_{0U};
+    std::uint32_t last_control_lease_generation_{0U};
     bool command_pending_{false};
     bool actuator_pending_{false};
     bool takeover_pending_seen_{false};
