@@ -14,6 +14,7 @@ idf_component_register(
         "../src/modules/sensors/include"
         "../src/lib/sensor_calibration/include"
         "../src/lib/mathlib/include"
+        "../src/lib/systemlib/include"
     REQUIRES esp32s3_n16r8 esp32s3 esp_hw_support esp_psram heap
         wifi_link)
 
