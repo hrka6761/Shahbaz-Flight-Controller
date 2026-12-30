@@ -109,6 +109,7 @@ TEST(Messages, NewMessagesStartInvalidAndDisarmed)
     EXPECT_FALSE(shahbaz::msg::FailsafeFlags{}.emergency_descent);
     EXPECT_FALSE(shahbaz::msg::FailsafeFlags{}.tof_final_land);
     EXPECT_FALSE(shahbaz::msg::LinkStatus{}.valid);
+    EXPECT_EQ(shahbaz::msg::LinkStatus{}.control_lease_generation, 0U);
     EXPECT_FALSE(shahbaz::msg::LedControl{}.valid);
     EXPECT_FALSE(shahbaz::msg::ParameterUpdate{}.valid);
 }
