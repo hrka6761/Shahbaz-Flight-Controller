@@ -416,6 +416,7 @@ private:
                 command_sample_.timestamp_sample, now_us,
                 config_.command_max_age_us) ||
             !link_fresh || link_sample_.active_client_id == 0U ||
+            link_sample_.awaiting_takeover ||
             command_sample_.source_client_id != link_sample_.active_client_id ||
             command_sample_.sequence == 0U) {
             return;
