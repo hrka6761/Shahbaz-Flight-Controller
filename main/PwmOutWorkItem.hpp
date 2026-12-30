@@ -64,9 +64,7 @@ public:
         const std::uint64_t armed_state_max_age_us) noexcept
     {
         if (clock_now_ == nullptr || !output_.initialized() ||
-            armed_state_max_age_us == 0U ||
-            armed_subscription_.status() != middleware::uorb::TopicStatus::Ok ||
-            motors_subscription_.status() != middleware::uorb::TopicStatus::Ok) {
+            armed_state_max_age_us == 0U) {
             return PwmOutWorkItemStatus::InvalidState;
         }
 

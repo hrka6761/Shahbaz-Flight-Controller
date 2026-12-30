@@ -129,8 +129,8 @@ struct Fixture final {
         value.valid = true;
         value.valid_mask = 0x0FU;
         value.sequence = 1U;
-        for (float& output : value.control) {
-            output = control;
+        for (float& motor_control : value.control) {
+            motor_control = control;
         }
         return value;
     }
