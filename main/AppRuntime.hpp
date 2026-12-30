@@ -16,6 +16,8 @@
 #include "EspWorkQueueRunner.hpp"
 #include "DtlsServer.hpp"
 #include "WifiTelemetryWorkItem.hpp"
+#include "PwmOutWorkItem.hpp"
+#include "shahbaz/drivers/pwm_out/PwmOut.hpp"
 #include "WifiLinkTopicBridge.hpp"
 #include "FlightTopics.hpp"
 #include "StatusLedWorkItem.hpp"
@@ -65,6 +67,11 @@ public:
         const platform::WifiCredentialsView& credentials,
         std::uint16_t udp_port = 14550U) noexcept;
     [[nodiscard]] esp_err_t stop_wifi_transport() noexcept;
+    /** Start PWM only with a physically measured and approved ESC profile. */
+    [[nodiscard]] esp_err_t start_pwm_output(
+        const drivers::pwm_out::Config& config,
+        std::uint64_t armed_state_max_age_us) noexcept;
+    [[nodiscard]] esp_err_t stop_pwm_output() noexcept;
 
     [[nodiscard]] bool started() const noexcept { return started_; }
     [[nodiscard]] bool platform_ready() const noexcept { return platform_ready_; }
@@ -102,6 +109,7 @@ private:
     esp32s3::EspMutex flight_queue_mutex_{};
     esp32s3::EspMutex comms_queue_mutex_{};
     esp32s3::EspMutex wifi_telemetry_mutex_{};
+    esp32s3::EspMutex pwm_output_mutex_{};
     esp32s3::EspMutex system_queue_mutex_{};
     esp32s3::EspIsrCriticalSection i2c_isr_critical_{};
 
@@ -131,6 +139,8 @@ private:
     esp32s3::EspPwmTimer pwm_timer_{};
     drivers::lights::StatusLeds status_leds_;
     FlightTopics topics_;
+    drivers::pwm_out::PwmOut pwm_output_;
+    PwmOutWorkItem pwm_output_work_item_;
     WifiLinkTopicBridge wifi_topic_bridge_;
     modules::wifi_link::WifiLink wifi_link_{};
     platform::esp32s3::DtlsServer dtls_server_;

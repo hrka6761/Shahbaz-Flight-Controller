@@ -43,6 +43,9 @@ AppRuntime::AppRuntime() noexcept
       hygrometer_driver_(i2c_bus_),
       status_leds_(gpio_),
       topics_(topic_data_mutex_, topic_callback_mutex_),
+      pwm_output_(pwm_timer_, topics_.actuator_output_status, {}),
+      pwm_output_work_item_(
+          rate_queue_, pwm_output_, topics_, pwm_output_mutex_, &clock_now, nullptr),
       wifi_topic_bridge_(
           topics_, &AppRuntime::queue_wifi_peer_telemetry, this),
       dtls_server_(wifi_link_),
@@ -232,7 +235,7 @@ esp_err_t AppRuntime::start() noexcept
         !i2c_queue_mutex_.valid() || !estimator_queue_mutex_.valid() ||
         !rate_queue_mutex_.valid() || !flight_queue_mutex_.valid() ||
         !comms_queue_mutex_.valid() || !system_queue_mutex_.valid() ||
-        !wifi_telemetry_mutex_.valid()) {
+        !wifi_telemetry_mutex_.valid() || !pwm_output_mutex_.valid()) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -525,6 +528,12 @@ void AppRuntime::stop_sensor_workers() noexcept
 
 void AppRuntime::stop() noexcept
 {
+    const esp_err_t pwm_status = stop_pwm_output();
+    if (pwm_status != ESP_OK) {
+        ESP_LOGE(kTag, "PWM output did not shut down cleanly: %s",
+                 esp_err_to_name(pwm_status));
+        return;
+    }
     const esp_err_t wifi_status = stop_wifi_transport();
     if (wifi_status != ESP_OK) {
         ESP_LOGE(kTag, "Wi-Fi/DTLS transport did not stop cleanly: %s",
@@ -548,6 +557,60 @@ void AppRuntime::stop() noexcept
     platform_ready_ = false;
 }
 
+
+
+esp_err_t AppRuntime::start_pwm_output(
+    const drivers::pwm_out::Config& config,
+    const std::uint64_t armed_state_max_age_us) noexcept
+{
+    if (!started_ || !platform_ready_ || !rate_runner_.running() ||
+        !pwm_output_mutex_.valid() || pwm_output_.initialized() ||
+        pwm_output_work_item_.active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (armed_state_max_age_us == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const auto config_status = pwm_output_.configure(config);
+    if (config_status != drivers::pwm_out::Status::Ok) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const auto init_status = pwm_output_.init();
+    if (init_status != drivers::pwm_out::Status::Ok) {
+        (void)pwm_output_.shutdown(clock_now(nullptr));
+        return ESP_FAIL;
+    }
+
+    const auto work_status = pwm_output_work_item_.start(armed_state_max_age_us);
+    if (work_status != PwmOutWorkItemStatus::Ok) {
+        const auto shutdown_status = pwm_output_.shutdown(clock_now(nullptr));
+        if (shutdown_status != drivers::pwm_out::Status::Ok) {
+            ESP_LOGE(kTag, "PWM output rollback failed after WorkItem startup error");
+        }
+        return ESP_FAIL;
+    }
+
+    ESP_LOGW(kTag,
+             "PWM output enabled with explicit ESC profile; physical motor/propeller safety gates remain the operator's responsibility");
+    return ESP_OK;
+}
+
+esp_err_t AppRuntime::stop_pwm_output() noexcept
+{
+    if (!pwm_output_mutex_.valid()) {
+        return pwm_output_.initialized() ? ESP_FAIL : ESP_OK;
+    }
+
+    const auto status = pwm_output_work_item_.stop();
+    if (status == PwmOutWorkItemStatus::Ok) {
+        return ESP_OK;
+    }
+    ESP_LOGE(kTag, "PWM output shutdown failed (status=%u)",
+             static_cast<unsigned>(status));
+    return ESP_FAIL;
+}
 
 esp_err_t AppRuntime::start_wifi_transport(
     const platform::WifiCredentialsView& credentials,

@@ -284,6 +284,22 @@ TEST(PwmOut, PollRequiresAValidCommandBeforeArmedOutput)
     for (const std::uint8_t gpio : PwmOut::kGpio) EXPECT_EQ(f.pwm.last_pulse[gpio], 900U);
 }
 
+TEST(PwmOut, ShutdownDisablesEveryChannelAndRetriesFailedChannel)
+{
+    Fixture f;
+    ASSERT_EQ(f.output.init(), Status::Ok);
+    f.pwm.fail_channel = 5U;
+    EXPECT_EQ(f.output.shutdown(100U), Status::HardwareError);
+    EXPECT_TRUE(f.pwm.disabled[4U]);
+    EXPECT_FALSE(f.pwm.disabled[5U]);
+    EXPECT_TRUE(f.pwm.disabled[6U]);
+    EXPECT_TRUE(f.pwm.disabled[7U]);
+
+    f.pwm.fail_channel = 0xFFU;
+    EXPECT_EQ(f.output.shutdown(200U), Status::Ok);
+    EXPECT_TRUE(f.pwm.disabled[5U]);
+}
+
 TEST(PwmOut, ConfigureFailureDisablesAllChannelsAndDoesNotInitialize)
 {
     Fixture f;

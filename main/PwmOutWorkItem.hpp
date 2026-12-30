@@ -106,9 +106,13 @@ public:
             return PwmOutWorkItemStatus::SchedulerFailure;
         }
 
+        // Keep the state lock while touching hardware so an already
+        // dequeued Run() cannot race the final safe-output/disable sequence.
+        platform::LockGuard guard(state_mutex_);
         const platform::hrt_abstime now =
             clock_now_ != nullptr ? clock_now_(clock_context_) : 0U;
         if (output_.shutdown(now) != drivers::pwm_out::Status::Ok) {
+            increment_saturating(shutdown_error_count_);
             return PwmOutWorkItemStatus::OutputFailure;
         }
         return PwmOutWorkItemStatus::Ok;
