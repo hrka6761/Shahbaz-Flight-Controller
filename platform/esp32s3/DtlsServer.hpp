@@ -84,13 +84,11 @@ private:
     static constexpr std::size_t kMaxStations = 2U;
     static constexpr std::size_t kRxDatagramQueueDepth = 4U;
     static constexpr std::size_t kTxDatagramQueueDepth = 8U;
-    // DTLS 1.2 AES-GCM adds a 13-byte record header, 8-byte explicit nonce,
-    // and 16-byte tag. Keep additional headroom without exceeding path MTU.
-    static constexpr std::size_t kMaxUdpDatagramBytes =
-        shahbaz::modules::wifi_link::kMaxWifiDatagramBytes + 56U;
+    // Bound ciphertext and plaintext reads to the configured path MTU.
+    // WifiLink independently rejects decrypted MAVLink payloads larger than
+    // kMaxWifiDatagramBytes; DTLS record overhead is not application data.
     static constexpr std::uint16_t kPathMtuBytes = 1200U;
-    static_assert(kMaxUdpDatagramBytes <= kPathMtuBytes,
-                  "DTLS UDP receive bound must fit the configured path MTU");
+    static constexpr std::size_t kMaxUdpDatagramBytes = kPathMtuBytes;
     static constexpr std::uint64_t kHandshakeTimeoutUs = 10000000ULL;
     static constexpr std::uint64_t kPeerIdleTimeoutUs = 30000000ULL;
     static constexpr std::uint32_t kTaskStackBytes = 12288U;
