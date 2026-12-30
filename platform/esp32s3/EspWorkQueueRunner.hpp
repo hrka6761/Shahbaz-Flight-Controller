@@ -120,6 +120,9 @@ private:
                 ? platform::RtosStatus::Ok
                 : platform::RtosStatus::ResourceError,
             std::memory_order_release);
+        if (attached != middleware::work_queue::WorkQueueStatus::Ok) {
+            self->running_.store(false, std::memory_order_release);
+        }
         (void)self->ready_.give();
 
         if (attached == middleware::work_queue::WorkQueueStatus::Ok) {
