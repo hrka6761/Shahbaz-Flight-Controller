@@ -367,6 +367,8 @@ struct LinkStatus final {
     bool awaiting_takeover{false}; ///< Reconnection requires explicit user takeover.
     bool valid{false}; ///< False until the payload has been validated.
     std::uint64_t rssi_timestamp_sample{0U}; ///< Monotonic time of the latest measured RSSI, microseconds.
+    // Appended field: increments for each newly granted control lease.
+    std::uint32_t control_lease_generation{0U};
 };
 
 /** @brief Physical status LED request; red blinking denotes invalid/lost link. */
