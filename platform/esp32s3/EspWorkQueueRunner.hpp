@@ -127,6 +127,11 @@ public:
         return config_.stack_size_bytes;
     }
 
+    [[nodiscard]] const char* name() const noexcept
+    {
+        return config_.name;
+    }
+
     /** @brief Minimum observed free stack as a percentage of configured bytes. */
     [[nodiscard]] std::uint32_t stack_margin_percent() const noexcept
     {
