@@ -67,8 +67,10 @@ public:
         if (ready != platform::RtosStatus::Ok) {
             running_.store(false, std::memory_order_release);
             (void)wakeup_.notify();
-            (void)stopped_.take(config_.startup_timeout_us);
-            task_handle_ = nullptr;
+            const auto stopped = stopped_.take(config_.startup_timeout_us);
+            if (stopped == platform::RtosStatus::Ok) {
+                task_handle_ = nullptr;
+            }
             return ready;
         }
         return last_status_.load(std::memory_order_acquire);
