@@ -190,21 +190,26 @@ public:
         const bool owner_link =
             link_fresh && link_sample_.active_client_id != 0U &&
             !link_sample_.awaiting_takeover;
+        if (owner_link && link_sample_.timestamp_sample != 0U &&
+            link_sample_.timestamp_sample <= now_us) {
+            last_owner_heartbeat_us_ = link_sample_.timestamp_sample;
+        }
         health_input.link.valid = link_fresh;
         health_input.link.connected = owner_link && link_sample_.connected;
         health_input.link.heartbeat_valid =
             owner_link && link_sample_.heartbeat_valid;
+        health_input.link.timestamp_sample = last_owner_heartbeat_us_;
         const HealthResult health = health_checks_.evaluate(health_input, now_us);
 
         process_command(now_us, health, link_fresh);
 
         FailsafeInput failsafe_input{};
         failsafe_input.now = now_us;
-        failsafe_input.last_heartbeat = link_sample_.timestamp_sample;
+        failsafe_input.last_heartbeat = last_owner_heartbeat_us_;
         failsafe_input.heartbeat_valid =
             owner_link && link_sample_.heartbeat_valid &&
-            link_sample_.timestamp_sample != 0U &&
-            link_sample_.timestamp_sample <= now_us;
+            last_owner_heartbeat_us_ != 0U &&
+            last_owner_heartbeat_us_ <= now_us;
         failsafe_input.takeover = owner_link;
         failsafe_input.fresh_command = fresh_manual(now_us);
         failsafe_input.imu_valid = imu_fresh;
@@ -546,6 +551,7 @@ private:
     std::uint32_t last_command_client_id_{0U};
     std::uint32_t last_command_sequence_{0U};
     std::uint32_t last_control_lease_generation_{0U};
+    std::uint64_t last_owner_heartbeat_us_{0U};
     bool command_pending_{false};
     bool actuator_pending_{false};
     bool takeover_pending_seen_{false};
