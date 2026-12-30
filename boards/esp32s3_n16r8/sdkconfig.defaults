@@ -16,3 +16,17 @@ CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 
 # CPU frequency and FreeRTOS tick rate intentionally remain at ESP-IDF defaults
 # until task rates, CPU load, and timing margins have been measured.
+
+# T8.4: Mbed TLS DTLS 1.2 server and the approved DHE-PSK cipher suite.
+# DTLS and PSK support are disabled by IDF defaults and must be explicit.
+CONFIG_MBEDTLS_TLS_SERVER_ONLY=y
+CONFIG_MBEDTLS_SSL_PROTO_TLS1_2=y
+CONFIG_MBEDTLS_SSL_PROTO_DTLS=y
+CONFIG_MBEDTLS_PSK_MODES=y
+CONFIG_MBEDTLS_DHM_C=y
+CONFIG_MBEDTLS_KEY_EXCHANGE_DHE_PSK=y
+CONFIG_MBEDTLS_AES_C=y
+CONFIG_MBEDTLS_GCM_C=y
+
+# Mbed TLS documents dynamic buffers as unsupported with DTLS.
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=n
