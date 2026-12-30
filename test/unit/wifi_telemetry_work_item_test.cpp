@@ -131,8 +131,28 @@ TEST(WifiLinkTopicBridge, ObserverCannotMaskOwnerAndRssiIsPeerScoped)
     observer.timestamp_sample = 1010000U;
     observer.rssi_timestamp_sample = 1005000U;
     observer.rssi_dbm = -63;
+    // The real WifiLink status for an observer has no active control owner.
+    observer.active_client_id = 0U;
     app::WifiLinkTopicBridge::publish_link_status(&bridge, 22U, observer);
     EXPECT_FALSE(subscription.update(observed));
+
+    // Disconnecting the observer (peer 22) must not clear the owner (peer 11).
+    msg::LinkStatus observer_closed{};
+    observer_closed.timestamp = 1020000U;
+    observer_closed.active_client_id = 0U;
+    observer_closed.connected = false;
+    observer_closed.heartbeat_valid = false;
+    observer_closed.valid = true;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 22U, observer_closed);
+    EXPECT_FALSE(subscription.update(observed));
+
+    owner.timestamp = 1030000U;
+    owner.timestamp_sample = 1030000U;
+    owner.rssi_timestamp_sample = 1025000U;
+    app::WifiLinkTopicBridge::publish_link_status(&bridge, 11U, owner);
+    ASSERT_TRUE(subscription.update(observed));
+    EXPECT_TRUE(observed.connected);
+    EXPECT_EQ(observed.active_client_id, 11U);
     ASSERT_EQ(telemetry_capture.count, 4U);
     EXPECT_EQ(telemetry_capture.peer_ids[2U], 22U);
     EXPECT_EQ(telemetry_capture.peer_ids[3U], 22U);

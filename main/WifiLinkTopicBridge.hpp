@@ -73,14 +73,18 @@ public:
 
         // A healthy status is accepted only from the current control owner.
         if (peer_id != 0U && status.active_client_id == peer_id) {
+            bridge->owner_peer_id_ = peer_id;
             (void)bridge->topics_.link_status.publish(status);
             return;
         }
 
-        // A disconnected/expired owner emits active_client_id == 0 and an
-        // invalid heartbeat. Propagate that loss even if an observer remains.
-        // Observer heartbeats are ignored and cannot mask the owner timeout.
-        if (status.active_client_id == 0U && !status.heartbeat_valid) {
+        // WifiLink reports active_client_id == 0 for both an observer and a
+        // disconnected peer. Only the peer we previously observed as owner
+        // may publish the global lost-owner transition. An observer closing
+        // must never trigger Commander failsafe while the owner is alive.
+        if (peer_id != 0U && peer_id == bridge->owner_peer_id_ &&
+            status.active_client_id == 0U && !status.heartbeat_valid) {
+            bridge->owner_peer_id_ = 0U;
             msg::LinkStatus disconnected = status;
             disconnected.connected = false;
             disconnected.heartbeat_valid = false;
@@ -190,6 +194,7 @@ private:
     }
 
     FlightTopics& topics_;
+    std::uint32_t owner_peer_id_{0U};
     PeerSender peer_sender_{nullptr};
     void* peer_sender_context_{nullptr};
     modules::wifi_link::MavlinkIdentity identity_{};
