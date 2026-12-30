@@ -68,7 +68,8 @@ public:
 
         if (!input.valid || input.timestamp_sample == 0U ||
             input.timestamp_sample > now_us ||
-            (now_us - input.timestamp_sample) > config_.timeout_us) {
+            (now_us - input.timestamp_sample) > config_.timeout_us ||
+            input.seq == 0U) {
             return false;
         }
 
