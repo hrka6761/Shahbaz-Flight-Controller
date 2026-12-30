@@ -21,7 +21,9 @@ TEST(CommanderFailsafe, CommsLossHoldsThenRequestsLandingAtFiveMinutes)
     EXPECT_EQ(failsafe.update(input).state, FailsafeState::Normal);
 
     input.now += 1U;
-    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+    const auto hold_output = failsafe.update(input);
+    EXPECT_EQ(hold_output.state, FailsafeState::CommsLostHold);
+    EXPECT_EQ(hold_output.reason, FailsafeReason::CommunicationsLoss);
     const auto entered = failsafe.hold_start();
     EXPECT_EQ(entered, input.now);
 
@@ -65,6 +67,7 @@ TEST(CommanderFailsafe, BarometerFailureDescendsUntilFreshInRangeTof)
 
     auto output = failsafe.update(input);
     EXPECT_EQ(output.state, FailsafeState::BaroFailureDescend);
+    EXPECT_EQ(output.reason, FailsafeReason::BarometerFailure);
     EXPECT_FLOAT_EQ(output.vertical_speed_setpoint, 0.3F);
     EXPECT_FALSE(output.tof_used);
 
@@ -95,6 +98,7 @@ TEST(CommanderFailsafe, TofFailureWithHealthyBarometerDoesNotInitiateLanding)
     const auto output = failsafe.update(input);
     EXPECT_EQ(output.state, FailsafeState::Normal);
     EXPECT_TRUE(output.sensor_fault);
+    EXPECT_EQ(output.reason, FailsafeReason::TofFailure);
     EXPECT_FALSE(output.tof_used);
 }
 
@@ -108,6 +112,7 @@ TEST(CommanderFailsafe, SimultaneousBarometerAndTofFailureIsUndefined)
 
     const auto output = failsafe.update(input);
     EXPECT_EQ(output.state, FailsafeState::CriticalUndefined);
+    EXPECT_EQ(output.reason, FailsafeReason::BarometerAndTofFailure);
     EXPECT_TRUE(output.sensor_fault);
     EXPECT_FALSE(output.tof_used);
     EXPECT_FLOAT_EQ(output.vertical_speed_setpoint, 0.0F);
@@ -124,6 +129,7 @@ TEST(CommanderFailsafe, ImuFailureDoesNotAssumeImmediateMotorCut)
     commander.tick(input);
 
     EXPECT_EQ(commander.failsafe_state(), FailsafeState::CriticalUndefined);
+    EXPECT_EQ(commander.failsafe_output().reason, FailsafeReason::ImuFailure);
     EXPECT_TRUE(commander.status().failsafe);
     EXPECT_TRUE(commander.armed().armed);
     EXPECT_FALSE(commander.armed().force_failsafe);
