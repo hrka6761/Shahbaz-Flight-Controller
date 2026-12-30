@@ -2,12 +2,12 @@
 
 ## Status
 
-**Pending physical validation.** Firmware DTLS backend and Android client software are implemented and Host/ESP-IDF CI is being verified. The backend is not yet started from app_main; secure provisioning and system composition are T8.5 work. Do not mark this form Pass based on Host tests or ESP-IDF compilation.
+**Pending physical validation.** Firmware DTLS backend, its `AppRuntime` composition/explicit start API, the per-peer application bridge, and Android client software are implemented. The server can be started only by calling `AppRuntime::start_wifi_transport()` with credentials supplied by a secure provisioner; `app_main` deliberately does not auto-start it. Firmware CI run `52765542747` passed Host ASan/UBSan, TSan and ESP-IDF v5.4.4 build. Do not mark this form Pass based on Host tests or ESP-IDF compilation.
 
 ## Test prerequisites
 
 - ESP32-S3 board with the physical module marking and flash/PSRAM configuration independently verified.
-- Firmware commit SHA `f70342ba00969d691486c1898d6e7b6e8c3487e9`, ESP-IDF version (must be v5.4.4), board revision and antenna configuration recorded.
+- Firmware software candidate commit SHA `e447d2e6549370a0d67fbdda86b1f7a3c21ae3fd` (update to the exact flashed commit when HIL is performed), ESP-IDF version (must be v5.4.4), board revision and antenna configuration recorded.
 - Android client commit SHA and version recorded. The client must use the same DTLS 1.2 suite, DH group and PSK identity contract.
 - Provision a cryptographically random 32–63 character visible-ASCII passphrase through the approved provisioning path. The exact passphrase must not be committed, logged or copied into test reports. The same bytes must configure WPA2 and DTLS PSK.
 - Test on a bench with propellers removed and motor power physically disconnected. No flight/arm test is part of T8.4.

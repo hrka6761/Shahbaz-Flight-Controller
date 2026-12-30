@@ -9,8 +9,8 @@ This directory contains the ESP-IDF v5.4.4 implementations of the hardware-indep
 | I2C | `EspI2cBus.cpp/.hpp` using the ESP-IDF `i2c_master` driver | GPIO8/9, 100 kHz, fixed handles for MPU6050, MS5611 (0x77/0x76), VL53L0X and SHT30 (0x44/0x45). Internal pull-ups are disabled by AppRuntime; measure actual pull-ups/rise time before selecting a different policy or 400 kHz. |
 | GPIO/ISR | `EspGpio.cpp/.hpp` | GPIO10/11 status LEDs, GPIO12 IMU interrupt and GPIO13 only for optional XSHUT. The current AppRuntime deliberately does not pass GPIO13 to the VL53L0X driver until that wiring is verified. ISR callback call-graph/IRAM behavior still needs target validation. |
 | Storage | `EspNvsStorage.cpp/.hpp` | NVS namespace `shahbaz_params`; no automatic erase on init failure; parameter writes/commit are rejected while armed. This is not a secure Wi-Fi secret store. |
-| PWM | `EspPwmTimer.cpp/.hpp` using LEDC | GPIO4–GPIO7 bounded channels with caller-supplied frequency and pulse limits. Invalid pulse bounds are rejected. No frequency, DISARMED/IDLE/ACTIVE calibration is embedded and AppRuntime does not configure or start motor outputs. |
-| Wi-Fi | `DtlsServer.cpp/.hpp` | WPA2 SoftAP, UDP and endpoint-bound DTLS 1.2 sessions using DHE-PSK/AES-128-GCM/SHA-256 and RFC 3526 group 14; cookies and DTLS anti-replay; no plaintext fallback. The server requires credentials from an external provisioner and is not automatically started by `app_main`. |
+| PWM | `EspPwmTimer.cpp/.hpp` using LEDC | GPIO4–GPIO7 bounded channels with caller-supplied frequency and pulse limits. `PwmOutWorkItem` consumes fresh actuator/arming topics at 1 kHz; `AppRuntime::start_pwm_output()` is explicit opt-in and receives a measured ESC `Config`. No calibration is embedded and runtime startup never enables PWM automatically. |
+| Wi-Fi | `DtlsServer.cpp/.hpp` | WPA2 SoftAP, UDP and endpoint-bound DTLS 1.2 sessions using DHE-PSK/AES-128-GCM/SHA-256 and RFC 3526 group 14; cookies and DTLS anti-replay; no plaintext fallback. `AppRuntime::start_wifi_transport()` starts it only after an external secure provisioner supplies credentials; `app_main` does not start it automatically. |
 
 ## Runtime composition and safety gates
 
@@ -20,8 +20,8 @@ T9.1 software configuration pins `wq_rate` to Core 1 and the I2C, estimator, fli
 
 The following paths remain intentionally gated:
 
-- **PWM/ESC:** no output channel is configured or started until T8.3 measures and approves the physical ESC protocol, frequency, safe pulse values, motor mapping and power arrangement.
-- **Wi-Fi/DTLS:** the server is not started until a secure credential-provisioning adapter provides a cryptographically random passphrase. The secret is not hard-coded or stored in the ordinary parameter NVS namespace. Physical Android↔ESP32-S3 interoperability remains a separate T8.4 HIL gate.
+- **PWM/ESC:** the driver and 1 kHz WorkItem are integrated and Host-tested, but output channels remain unconfigured until T8.3 measures and approves the ESC protocol, frequency, safe pulse values, motor mapping and power arrangement. The explicit `start_pwm_output()` API is not called during boot.
+- **Wi-Fi/DTLS:** the server and application bridge are integrated; `start_wifi_transport()` requires a cryptographically random passphrase from a secure external provisioner. The secret is not hard-coded or stored in ordinary parameter NVS. The API is not invoked during boot, and physical Android↔ESP32-S3 interoperability remains a separate T8.4 HIL gate.
 - **Arm:** IMU calibration, barometer ground reference and Commander health conditions remain mandatory. No safety gate is bypassed.
 - **Sensor wiring:** XSHUT GPIO13 is not driven by AppRuntime until the exact sensor breakout and connection are verified. Internal I2C pull-ups are disabled by default to avoid silently paralleling unknown module pull-ups.
 
