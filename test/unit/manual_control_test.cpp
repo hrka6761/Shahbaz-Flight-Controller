@@ -166,3 +166,29 @@ TEST(ManualControl, RejectsRegressingMonotonicClock)
     EXPECT_FALSE(control.process(input, link, 105U, output));
     EXPECT_FALSE(control.awaiting_takeover());
 }
+
+TEST(ManualControl, NewOwnerStartsWithIndependentSequenceWindow)
+{
+    ManualControl control;
+    LinkStatus link = connected_link(100U);
+    ManualControlSetpoint output{};
+
+    ManualControlInput previous_owner = command(1000U, 100U);
+    ASSERT_TRUE(control.process(previous_owner, link, 110U, output));
+
+    LinkStatus lost{};
+    lost.timestamp = 120U;
+    lost.comms_lost_ms = 3101U;
+    lost.awaiting_takeover = true;
+    lost.valid = true;
+    EXPECT_FALSE(control.process(previous_owner, lost, 120U, output));
+
+    LinkStatus new_owner = connected_link(130U);
+    new_owner.active_client_id = 9U;
+    ManualControlInput first_new_command = command(1U, 140U);
+    first_new_command.client_id = 9U;
+
+    EXPECT_TRUE(control.process(first_new_command, new_owner, 140U, output));
+    EXPECT_TRUE(output.valid);
+    EXPECT_EQ(output.seq, 1U);
+}
