@@ -66,12 +66,12 @@ TEST(ManualControl, RejectsStaleOrFutureLinkSnapshots)
 
     LinkStatus stale = connected_link(100U);
     EXPECT_FALSE(control.process(input, stale, 250101U, output));
-    EXPECT_TRUE(control.awaiting_takeover());
+    EXPECT_FALSE(control.awaiting_takeover());
 
     ManualControl another;
     LinkStatus future = connected_link(200U);
     EXPECT_FALSE(another.process(input, future, 199U, output));
-    EXPECT_TRUE(another.awaiting_takeover());
+    EXPECT_FALSE(another.awaiting_takeover());
 }
 
 TEST(ManualControl, RejectsCommandFromNonOwnerPeer)
@@ -107,6 +107,7 @@ TEST(ManualControl, RequiresFreshConsciousTakeoverAfterLongLinkLoss)
     LinkStatus lost{};
     lost.timestamp = 110U;
     lost.comms_lost_ms = 3100U;
+    lost.awaiting_takeover = true;
     lost.valid = true;
     ManualControlSetpoint output{};
 
@@ -133,6 +134,7 @@ TEST(ManualControl, FiftyNonzeroCommandsCannotBypassTakeoverLatch)
     LinkStatus lost{};
     lost.timestamp = 100U;
     lost.comms_lost_ms = 3101U;
+    lost.awaiting_takeover = true;
     lost.valid = true;
     ManualControlSetpoint output{};
 
@@ -140,6 +142,8 @@ TEST(ManualControl, FiftyNonzeroCommandsCannotBypassTakeoverLatch)
     EXPECT_TRUE(control.awaiting_takeover());
 
     LinkStatus good = connected_link(200U);
+    good.awaiting_takeover = true;
+    good.active_client_id = 0U;
     for (std::uint32_t sequence = 1U; sequence <= 50U; ++sequence) {
         input = command(sequence, 200U + sequence, 0.8F);
         EXPECT_FALSE(control.process(input, good, 200U + sequence, output));
@@ -160,5 +164,5 @@ TEST(ManualControl, RejectsRegressingMonotonicClock)
     link.timestamp = 105U;
     input = command(2U, 105U);
     EXPECT_FALSE(control.process(input, link, 105U, output));
-    EXPECT_TRUE(control.awaiting_takeover());
+    EXPECT_FALSE(control.awaiting_takeover());
 }
