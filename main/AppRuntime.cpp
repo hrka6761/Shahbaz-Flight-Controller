@@ -43,6 +43,9 @@ AppRuntime::AppRuntime() noexcept
       status_leds_(gpio_),
       topics_(topic_data_mutex_, topic_callback_mutex_),
       sensor_ingress_(topics_),
+      parameter_registry_(
+          parameter_storage_, topics_.parameter_update, parameter_state_mutex_,
+          parameter_update_mutex_, &clock_now, nullptr, 1U),
       manual_control_work_item_(
           flight_queue_, &clock_now, nullptr, topics_.manual_control_input,
           topics_.link_status, topics_.manual_control_setpoint),
@@ -159,6 +162,7 @@ esp_err_t AppRuntime::start() noexcept
     }
 
     if (!topic_data_mutex_.valid() || !topic_callback_mutex_.valid() ||
+        !parameter_state_mutex_.valid() || !parameter_update_mutex_.valid() ||
         !i2c_queue_mutex_.valid() || !estimator_queue_mutex_.valid() ||
         !rate_queue_mutex_.valid() || !flight_queue_mutex_.valid() ||
         !comms_queue_mutex_.valid() || !system_queue_mutex_.valid()) {
@@ -205,6 +209,14 @@ esp_err_t AppRuntime::start() noexcept
         ESP_LOGE(kTag, "Parameter NVS init failed: %s", esp_err_to_name(nvs_error));
         stop();
         return nvs_error;
+    }
+
+    const esp_err_t parameter_error = load_parameters();
+    if (parameter_error != ESP_OK) {
+        ESP_LOGE(kTag, "Parameter definition/load failed: %s",
+                 esp_err_to_name(parameter_error));
+        stop();
+        return parameter_error;
     }
 
     const esp_err_t i2c_error = i2c_bus_.init(true);
@@ -299,6 +311,52 @@ esp_err_t AppRuntime::start() noexcept
     ESP_LOGI(
         kTag,
         "Sensor ingress, EKF, land detector, manual-control gate, Commander and control modules started. Sensor calibration and barometer ground reference are not provisioned; derived estimates remain invalid and Arm is inhibited. Wi-Fi/DTLS and PWM/ESC output remain disabled pending secure provisioning and hardware acceptance.");
+    return ESP_OK;
+}
+
+esp_err_t AppRuntime::load_parameters() noexcept
+{
+    using middleware::parameters::ParamStatus;
+
+    if (!parameters_defined_) {
+        if (parameter_registry_.define_float(
+                "MAN_DEAD", 0.05F, 0.0F, 0.35F,
+                manual_deadzone_parameter_) != ParamStatus::Ok ||
+            parameter_registry_.define_float(
+                "MAN_EXPO", 0.3F, 0.0F, 1.0F,
+                manual_expo_parameter_) != ParamStatus::Ok ||
+            parameter_registry_.define_float(
+                "MAN_SLEW", 4.0F, 0.5F, 8.0F,
+                manual_slew_parameter_) != ParamStatus::Ok) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        parameters_defined_ = true;
+    }
+
+    parameter_storage_.set_armed(false);
+    const ParamStatus load_status = parameter_registry_.load_all();
+    if (load_status == ParamStatus::VersionMismatch) {
+        // First boot or a schema change: defaults have been applied atomically.
+        // Persist that known baseline so a later boot can detect schema drift.
+        if (parameter_registry_.save_all(false) != ParamStatus::Ok) {
+            return ESP_FAIL;
+        }
+    } else if (load_status != ParamStatus::Ok) {
+        return ESP_FAIL;
+    }
+
+    modules::manual_control::Config manual_config{};
+    if (manual_deadzone_parameter_.get(manual_config.deadzone) != ParamStatus::Ok ||
+        manual_expo_parameter_.get(manual_config.expo) != ParamStatus::Ok ||
+        manual_slew_parameter_.get(manual_config.slew_per_s) != ParamStatus::Ok ||
+        !manual_control_work_item_.configure(manual_config)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    ESP_LOGI(kTag, "Loaded NVS parameters: manual deadzone=%.3f expo=%.3f slew=%.2f/s",
+             static_cast<double>(manual_config.deadzone),
+             static_cast<double>(manual_config.expo),
+             static_cast<double>(manual_config.slew_per_s));
     return ESP_OK;
 }
 
