@@ -35,8 +35,27 @@ AppRuntime::AppRuntime() noexcept
           "wq_comms", 6144U, kQueuePriority, -1, kStartupTimeoutUs}),
       system_runner_(system_queue_, rtos_, {
           "wq_system", kQueueStackBytes, kQueuePriority, -1, kStartupTimeoutUs}),
+      imu_driver_(i2c_bus_, &gpio_, 12U),
+      barometer_driver_(i2c_bus_),
+      range_driver_(i2c_bus_, &gpio_, 13U),
+      hygrometer_driver_(i2c_bus_),
       status_leds_(gpio_),
       topics_(topic_data_mutex_, topic_callback_mutex_),
+      sensor_ingress_(topics_),
+      imu_work_item_(
+          i2c_queue_, imu_driver_, &clock_now, nullptr,
+          &SensorIngress::imu_callback, &sensor_ingress_),
+      barometer_work_item_(
+          i2c_queue_, barometer_driver_, &clock_now, nullptr,
+          &SensorIngress::barometer_callback, &sensor_ingress_),
+      range_work_item_(
+          i2c_queue_, range_driver_, &clock_now, nullptr,
+          30U, 2000U, 100000U, 100000U,
+          &SensorIngress::distance_callback, &sensor_ingress_),
+      hygrometer_work_item_(
+          i2c_queue_, hygrometer_driver_, &clock_now, nullptr,
+          &SensorIngress::hygrometer_callback, &sensor_ingress_),
+      sensor_health_work_item_(i2c_queue_, sensor_ingress_),
       status_led_work_item_(system_queue_, status_leds_, topics_.led_control)
 {
     runners_ = {{
@@ -139,8 +158,53 @@ esp_err_t AppRuntime::start() noexcept
         return i2c_error;
     }
 
+    const auto imu_init = imu_driver_.init();
+    if (imu_init != drivers::mpu6050::MPU6050::Status::Ok) {
+        ESP_LOGE(kTag, "MPU6050 initialization failed");
+        stop_sensor_workers();
+        return ESP_FAIL;
+    }
+    imu_initialized_ = true;
+
+    using middleware::work_queue::WorkQueueStatus;
+    if (imu_work_item_.start() != WorkQueueStatus::Ok) {
+        ESP_LOGE(kTag, "MPU6050 WorkItem startup failed");
+        stop_sensor_workers();
+        return ESP_FAIL;
+    }
+
+    const auto barometer_start = barometer_work_item_.start();
+    if (barometer_start != decltype(barometer_start)::Ok) {
+        ESP_LOGE(kTag, "MS5611 WorkItem startup failed");
+        stop_sensor_workers();
+        return ESP_FAIL;
+    }
+
+    const auto range_start = range_work_item_.start();
+    if (range_start != decltype(range_start)::Ok) {
+        ESP_LOGE(kTag, "VL53L0X WorkItem startup failed");
+        stop_sensor_workers();
+        return ESP_FAIL;
+    }
+
+    const auto hygrometer_start = hygrometer_work_item_.start();
+    if (hygrometer_start != decltype(hygrometer_start)::Ok) {
+        ESP_LOGE(kTag, "SHT30 WorkItem startup failed");
+        stop_sensor_workers();
+        return ESP_FAIL;
+    }
+
+    if (sensor_health_work_item_.start() != WorkQueueStatus::Ok) {
+        ESP_LOGE(kTag, "Sensor health WorkItem startup failed");
+        stop_sensor_workers();
+        return ESP_FAIL;
+    }
+
+    sensors_started_ = true;
     platform_ready_ = true;
-    ESP_LOGI(kTag, "Platform infrastructure ready; flight modules are not armed or enabled");
+    ESP_LOGI(
+        kTag,
+        "Sensor drivers started. IMU calibration and barometer ground reference are not provisioned; derived flight estimates remain invalid and Arm is inhibited.");
     return ESP_OK;
 }
 
