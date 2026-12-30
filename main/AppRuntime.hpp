@@ -88,6 +88,7 @@ private:
     esp32s3::EspMutex comms_queue_mutex_{};
     esp32s3::EspMutex system_queue_mutex_{};
     esp32s3::EspIsrCriticalSection i2c_isr_critical_{};
+    esp32s3::EspIsrCriticalSection rate_metrics_critical_{};
 
     middleware::work_queue::WorkQueue i2c_queue_;
     middleware::work_queue::WorkQueue estimator_queue_;

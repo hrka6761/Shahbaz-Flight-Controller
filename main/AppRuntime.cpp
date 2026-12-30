@@ -96,7 +96,8 @@ AppRuntime::AppRuntime() noexcept
           topics_.vehicle_rates_setpoint, topics_.control_allocator_status,
           topics_.vehicle_land_detected, topics_.actuator_armed,
           topics_.vehicle_control_mode, topics_.vehicle_torque_setpoint,
-          rate_control_config_, &AppRuntime::report_control_failure, this),
+          rate_control_config_, rate_metrics_critical_,
+          &AppRuntime::report_control_failure, this),
       control_allocator_work_item_(
           rate_queue_, &clock_now, nullptr, topics_.vehicle_torque_setpoint,
           topics_.vehicle_thrust_setpoint, topics_.actuator_armed,

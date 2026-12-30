@@ -343,7 +343,8 @@ TEST(RateControlCore, InvalidConfigurationFailsClosed)
 
 TEST(RateControlTiming, MeasuresSampleJitterAndExecutionOverruns)
 {
-    RateControlTiming timing{1000U};
+    HostIsrCriticalSection timing_critical;
+    RateControlTiming timing{timing_critical, 1000U};
     ASSERT_TRUE(timing.valid());
 
     timing.record(10000U, 10100U);
@@ -374,7 +375,8 @@ TEST(RateControlTiming, MeasuresSampleJitterAndExecutionOverruns)
 
 TEST(RateControlTiming, ClockRegressionInvalidatesOneIntervalAndRebaselines)
 {
-    RateControlTiming timing{1000U};
+    HostIsrCriticalSection timing_critical;
+    RateControlTiming timing{timing_critical, 1000U};
     timing.record(20000U, 20020U);
     timing.record(19000U, 19020U);
 
@@ -393,7 +395,8 @@ TEST(RateControlTiming, ClockRegressionInvalidatesOneIntervalAndRebaselines)
 
 TEST(RateControlTiming, ConcurrentSnapshotsRemainCoherentDuringRecording)
 {
-    RateControlTiming timing{1000U};
+    HostIsrCriticalSection timing_critical;
+    RateControlTiming timing{timing_critical, 1000U};
     std::atomic<bool> writer_done{false};
     std::atomic<bool> reader_ready{false};
     std::atomic<bool> invalid_snapshot{false};
@@ -443,7 +446,8 @@ TEST(RateControlTiming, ConcurrentSnapshotsRemainCoherentDuringRecording)
 
 TEST(RateControlTiming, RejectsZeroNominalPeriod)
 {
-    RateControlTiming timing{0U};
+    HostIsrCriticalSection timing_critical;
+    RateControlTiming timing{timing_critical, 0U};
     EXPECT_FALSE(timing.valid());
     timing.record(100U, 200U);
     const auto sample = timing.snapshot();
@@ -459,6 +463,7 @@ TEST(RateControlModule, CallbackPublishesTorqueOnlyFromFreshArmedRateLoop)
     FakeClock clock;
     clock.advance_us(100000U);
     WorkQueue rate_queue{queue_mutex};
+    HostIsrCriticalSection timing_critical;
 
     Topic<SensorCombined> imu_topic{
         shahbaz::msg::TopicId::SensorCombined, topic_data_mutex, topic_callback_mutex};
@@ -487,7 +492,7 @@ TEST(RateControlModule, CallbackPublishesTorqueOnlyFromFreshArmedRateLoop)
         rate_queue, &fake_now, &clock,
         imu_topic, setpoint_topic, allocation_topic, land_topic,
         armed_topic, control_mode_topic, torque_topic,
-        config, &record_fault, &fault};
+        config, timing_critical, &record_fault, &fault};
     ASSERT_TRUE(module.ready());
     ASSERT_EQ(module.start(), WorkQueueStatus::Ok);
     ASSERT_TRUE(rate_queue.run_one(clock.now())); // No data yet: invalid output, no false armed fault.
@@ -535,6 +540,7 @@ TEST(RateControlModule, DisarmedOrDisabledRateLoopResetsAndPublishesInvalidTorqu
     FakeClock clock;
     clock.advance_us(200000U);
     WorkQueue queue{queue_mutex};
+    HostIsrCriticalSection timing_critical;
 
     Topic<SensorCombined> imu_topic{
         shahbaz::msg::TopicId::SensorCombined, topic_data_mutex, topic_callback_mutex};
@@ -556,7 +562,7 @@ TEST(RateControlModule, DisarmedOrDisabledRateLoopResetsAndPublishesInvalidTorqu
         queue, &fake_now, &clock,
         imu_topic, setpoint_topic, allocation_topic, land_topic,
         armed_topic, control_mode_topic, torque_topic,
-        RateControlModule::RuntimeConfig{}, &record_fault, &fault};
+        RateControlModule::RuntimeConfig{}, timing_critical, &record_fault, &fault};
     ASSERT_TRUE(module.ready());
     ASSERT_EQ(module.start(), WorkQueueStatus::Ok);
     ASSERT_TRUE(queue.run_one(clock.now()));
@@ -588,6 +594,7 @@ TEST(RateControlModule, StaleGyroPublishesInvalidTorqueAndNotifiesCommanderHando
     FakeClock clock;
     clock.advance_us(300000U);
     WorkQueue queue{queue_mutex};
+    HostIsrCriticalSection timing_critical;
 
     Topic<SensorCombined> imu_topic{
         shahbaz::msg::TopicId::SensorCombined, topic_data_mutex, topic_callback_mutex};
@@ -616,7 +623,7 @@ TEST(RateControlModule, StaleGyroPublishesInvalidTorqueAndNotifiesCommanderHando
         queue, &fake_now, &clock,
         imu_topic, setpoint_topic, allocation_topic, land_topic,
         armed_topic, control_mode_topic, torque_topic,
-        config, &record_fault, &fault};
+        config, timing_critical, &record_fault, &fault};
     ASSERT_TRUE(module.ready());
     ASSERT_EQ(module.start(), WorkQueueStatus::Ok);
     ASSERT_TRUE(queue.run_one(clock.now()));
@@ -650,6 +657,7 @@ TEST(RateControlModule, RecoversAndClearsCommanderFaultAfterFreshInputsReturn)
     FakeClock clock;
     clock.advance_us(400000U);
     WorkQueue queue{queue_mutex};
+    HostIsrCriticalSection timing_critical;
 
     Topic<SensorCombined> imu_topic{
         shahbaz::msg::TopicId::SensorCombined, topic_data_mutex, topic_callback_mutex};
@@ -678,7 +686,7 @@ TEST(RateControlModule, RecoversAndClearsCommanderFaultAfterFreshInputsReturn)
         queue, &fake_now, &clock,
         imu_topic, setpoint_topic, allocation_topic, land_topic,
         armed_topic, control_mode_topic, torque_topic,
-        config, &record_fault, &fault};
+        config, timing_critical, &record_fault, &fault};
     ASSERT_TRUE(module.ready());
     ASSERT_EQ(module.start(), WorkQueueStatus::Ok);
     ASSERT_TRUE(queue.run_one(clock.now()));
@@ -709,6 +717,7 @@ TEST(RateControlModule, CallbackRegistrationFailureIsReportedByReady)
     HostMutex queue_mutex;
     FakeClock clock;
     WorkQueue queue{queue_mutex};
+    HostIsrCriticalSection timing_critical;
 
     Topic<SensorCombined> imu_topic{
         shahbaz::msg::TopicId::SensorCombined, topic_data_mutex, topic_callback_mutex};
@@ -736,7 +745,7 @@ TEST(RateControlModule, CallbackRegistrationFailureIsReportedByReady)
         queue, &fake_now, &clock,
         imu_topic, setpoint_topic, allocation_topic, land_topic,
         armed_topic, control_mode_topic, torque_topic,
-        RateControlModule::RuntimeConfig{}, &record_fault, &fault};
+        RateControlModule::RuntimeConfig{}, timing_critical, &record_fault, &fault};
     EXPECT_FALSE(module.ready());
     EXPECT_EQ(module.start(), WorkQueueStatus::InvalidArgument);
 }

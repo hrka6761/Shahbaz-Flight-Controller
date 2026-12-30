@@ -272,6 +272,7 @@ public:
         middleware::uorb::Topic<msg::VehicleControlMode>& control_mode_topic,
         middleware::uorb::Topic<msg::VehicleTorqueSetpoint>& torque_topic,
         const RuntimeConfig& config,
+        platform::IsrCriticalSection& timing_critical_section,
         FaultReporter fault_reporter,
         void* fault_context) noexcept
         : WorkItem(rate_control_queue, clock_now, clock_context),
@@ -292,7 +293,7 @@ public:
           torque_topic_(torque_topic),
           config_(config),
           core_(config.control),
-          timing_(config.nominal_period_us),
+          timing_(timing_critical_section, config.nominal_period_us),
           fault_reporter_(fault_reporter),
           fault_context_(fault_context)
     {
