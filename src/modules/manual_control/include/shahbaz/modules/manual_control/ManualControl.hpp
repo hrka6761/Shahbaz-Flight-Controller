@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 #include "messages.hpp"
@@ -42,6 +43,12 @@ public:
             link.timestamp > now_us ||
             (now_us - link.timestamp) > config_.link_status_timeout_us) {
             awaiting_takeover_ = true;
+            return false;
+        }
+
+        if (link.awaiting_takeover) {
+            awaiting_takeover_ = true;
+            takeover_pending_seen_ = true;
             return false;
         }
 
@@ -158,6 +165,7 @@ private:
     std::uint32_t last_seq_{0U};
     std::uint64_t last_time_{0U};
     bool awaiting_takeover_{false};
+    bool takeover_pending_seen_{false};
 };
 
 } // namespace shahbaz::modules::manual_control
