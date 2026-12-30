@@ -1,6 +1,6 @@
 # T9.1 — Dual-core propeller-free bench stress record
 
-**Acceptance state: NOT RUN.** The software instrumentation and Host regression tests are being added in this task. This document is a test procedure, not evidence that the physical test passed.
+**Acceptance state: NOT RUN.** The software instrumentation and Host regression tests are implemented in this branch. This document is a test procedure, not evidence that the physical test passed.
 
 ## 1. Mandatory prerequisites and safety
 
@@ -101,7 +101,7 @@ The following table defines motor-command signs for **positive/negative allocato
 | Yaw + | + | − | − | + |
 | Yaw − | − | + | + | − |
 
-Compare the measured PWM deltas to this matrix and the approved physical motor map (M1 front-left/CW, M2 front-right/CCW, M3 rear-left/CCW, M4 rear-right/CW). Do not infer correctness from motor spin alone. Attach scope/logic-analyzer traces for every direction.
+Compare the measured PWM deltas to this matrix and the approved physical motor rotation map (M1 CW, M2 CCW, M3 CCW, M4 CW). Do not infer correctness from motor spin alone. Attach scope/logic-analyzer traces for every direction.
 
 ### D. Disarm under load
 

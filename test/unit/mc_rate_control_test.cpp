@@ -3,9 +3,11 @@
  * @brief Three-axis rate-control unit and uORB/WorkQueue integration tests.
  */
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <thread>
 
 #include <gtest/gtest.h>
 
@@ -389,6 +391,43 @@ TEST(RateControlTiming, ClockRegressionInvalidatesOneIntervalAndRebaselines)
     EXPECT_EQ(sample.max_jitter_us, 0U);
 }
 
+TEST(RateControlTiming, ConcurrentSnapshotsRemainCoherentDuringRecording)
+{
+    RateControlTiming timing{1000U};
+    std::atomic<bool> writer_done{false};
+    std::atomic<bool> invalid_snapshot{false};
+
+    std::thread reader([&]() {
+        std::uint32_t previous_count = 0U;
+        while (!writer_done.load(std::memory_order_acquire)) {
+            const auto sample = timing.snapshot();
+            if (!sample.valid || sample.sample_count < previous_count ||
+                (sample.period_valid && sample.sample_count < 2U)) {
+                invalid_snapshot.store(true, std::memory_order_release);
+            }
+            previous_count = sample.sample_count;
+        }
+    });
+
+    std::uint64_t start_us = 100000U;
+    constexpr std::uint32_t kSamples = 50000U;
+    for (std::uint32_t index = 0U; index < kSamples; ++index) {
+        timing.record(start_us, start_us + 50U);
+        start_us += 1000U;
+    }
+    writer_done.store(true, std::memory_order_release);
+    reader.join();
+
+    const auto sample = timing.snapshot();
+    EXPECT_FALSE(invalid_snapshot.load(std::memory_order_acquire));
+    EXPECT_EQ(sample.sample_count, kSamples);
+    EXPECT_TRUE(sample.period_valid);
+    EXPECT_EQ(sample.last_period_us, 1000U);
+    EXPECT_EQ(sample.max_jitter_us, 0U);
+    EXPECT_EQ(sample.overrun_count, 0U);
+    EXPECT_EQ(sample.clock_error_count, 0U);
+}
+
 TEST(RateControlTiming, RejectsZeroNominalPeriod)
 {
     RateControlTiming timing{0U};
@@ -428,6 +467,7 @@ TEST(RateControlModule, CallbackPublishesTorqueOnlyFromFreshArmedRateLoop)
     config.control.controller.max_torque = 1.0F;
     config.control.derivative_filter_tau_s = 0.0F;
     config.update_interval_us = 4000U;
+    config.nominal_period_us = 4000U;
     FaultRecorder fault{};
 
     RateControlModule module{
@@ -455,6 +495,23 @@ TEST(RateControlModule, CallbackPublishesTorqueOnlyFromFreshArmedRateLoop)
     EXPECT_NEAR(torque.xyz[0U], 0.2F, 1.0e-4F);
     EXPECT_NEAR(torque.xyz[1U], -0.1F, 1.0e-4F);
     EXPECT_NEAR(torque.xyz[2U], 0.05F, 1.0e-4F);
+
+    auto timing = module.timing_snapshot();
+    EXPECT_EQ(timing.sample_count, 1U);
+    EXPECT_FALSE(timing.period_valid);
+
+    clock.advance_us(4000U);
+    publish_inputs(imu_topic, setpoint_topic, allocation_topic, land_topic,
+                   armed_topic, control_mode_topic, clock.now());
+    ASSERT_TRUE(rate_queue.run_one(clock.now()));
+
+    timing = module.timing_snapshot();
+    EXPECT_EQ(timing.sample_count, 2U);
+    EXPECT_TRUE(timing.period_valid);
+    EXPECT_EQ(timing.last_period_us, 4000U);
+    EXPECT_EQ(timing.max_jitter_us, 0U);
+    EXPECT_EQ(timing.overrun_count, 0U);
+    EXPECT_EQ(timing.clock_error_count, 0U);
 }
 
 TEST(RateControlModule, DisarmedOrDisabledRateLoopResetsAndPublishesInvalidTorque)
