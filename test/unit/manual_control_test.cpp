@@ -209,3 +209,23 @@ TEST(ManualControl, FirstNonzeroCommandStartsFromNeutralSlewState)
     EXPECT_TRUE(std::isfinite(output.roll));
     EXPECT_NEAR(output.roll, 0.08F, 1.0e-6F);
 }
+
+TEST(ManualControl, LeaseGenerationResetsSequenceForSameReconnectedClient)
+{
+    ManualControl control;
+    LinkStatus link = connected_link(100U);
+    link.control_lease_generation = 1U;
+    ManualControlSetpoint output{};
+
+    ManualControlInput first = command(1000U, 100U);
+    ASSERT_TRUE(control.process(first, link, 110U, output));
+
+    // The peer ID is intentionally unchanged. The lease generation, not the
+    // client ID, identifies a new authenticated session/control lease.
+    link.timestamp = 130U;
+    link.control_lease_generation = 2U;
+    ManualControlInput reconnected = command(1U, 130U);
+    ASSERT_TRUE(control.process(reconnected, link, 140U, output));
+    EXPECT_EQ(output.seq, 1U);
+    EXPECT_TRUE(output.valid);
+}
