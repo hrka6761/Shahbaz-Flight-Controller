@@ -15,6 +15,16 @@
 #include "EspWorkQueueRunner.hpp"
 #include "FlightTopics.hpp"
 #include "StatusLedWorkItem.hpp"
+#include "SensorIngress.hpp"
+#include "SensorHealthWorkItem.hpp"
+#include "shahbaz/drivers/imu/mpu6050/MPU6050.hpp"
+#include "shahbaz/drivers/imu/mpu6050/MPU6050WorkItem.hpp"
+#include "shahbaz/drivers/barometer/ms5611/MS5611.hpp"
+#include "shahbaz/drivers/barometer/ms5611/MS5611WorkItem.hpp"
+#include "shahbaz/drivers/distance_sensor/vl53l0x/VL53L0X.hpp"
+#include "shahbaz/drivers/distance_sensor/vl53l0x/VL53L0XWorkItem.hpp"
+#include "shahbaz/drivers/hygrometer/sht30/SHT30.hpp"
+#include "shahbaz/drivers/hygrometer/sht30/SHT30WorkItem.hpp"
 #include "shahbaz/drivers/lights/StatusLeds.hpp"
 #include "shahbaz/middleware/work_queue/WorkQueue.hpp"
 
@@ -35,6 +45,7 @@ public:
 
     [[nodiscard]] bool started() const noexcept { return started_; }
     [[nodiscard]] bool platform_ready() const noexcept { return platform_ready_; }
+    [[nodiscard]] bool sensors_started() const noexcept { return sensors_started_; }
     [[nodiscard]] FlightTopics& topics() noexcept { return topics_; }
     [[nodiscard]] middleware::work_queue::WorkQueueManager& queues() noexcept
     {
@@ -42,7 +53,9 @@ public:
     }
 
 private:
+    static platform::hrt_abstime clock_now(void*) noexcept;
     [[nodiscard]] bool register_queues() noexcept;
+    void stop_sensor_workers() noexcept;
     void stop_started_runners() noexcept;
 
     esp32s3::EspRtos rtos_{};
@@ -75,10 +88,20 @@ private:
 
     esp32s3::EspI2cBus i2c_bus_{};
     esp32s3::EspGpio gpio_{};
+    drivers::mpu6050::MPU6050 imu_driver_;
+    drivers::ms5611::MS5611 barometer_driver_;
+    drivers::vl53l0x::VL53L0X range_driver_;
+    drivers::sht30::SHT30 hygrometer_driver_;
     esp32s3::EspNvsStorage parameter_storage_{};
     esp32s3::EspPwmTimer pwm_timer_{};
     drivers::lights::StatusLeds status_leds_;
     FlightTopics topics_;
+    SensorIngress sensor_ingress_;
+    drivers::mpu6050::MPU6050WorkItem imu_work_item_;
+    drivers::ms5611::MS5611WorkItem barometer_work_item_;
+    drivers::vl53l0x::VL53L0XWorkItem range_work_item_;
+    drivers::sht30::SHT30WorkItem hygrometer_work_item_;
+    SensorHealthWorkItem sensor_health_work_item_;
     StatusLedWorkItem status_led_work_item_;
 
     std::array<esp32s3::EspWorkQueueRunner*, 6U> runners_{};
@@ -86,6 +109,8 @@ private:
     bool queues_registered_{false};
     bool started_{false};
     bool platform_ready_{false};
+    bool imu_initialized_{false};
+    bool sensors_started_{false};
 };
 
 } // namespace shahbaz::app
