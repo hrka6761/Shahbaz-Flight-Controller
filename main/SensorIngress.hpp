@@ -125,7 +125,7 @@ public:
             topics_.distance_sensor,
             topics_.sensor_hygrometer);
 
-        if (!health.imu_valid || !imu_calibrated_) {
+        if (!health.imu_valid() || !imu_calibrated_) {
             msg::SensorCombined invalid{};
             invalid.timestamp = now_us;
             invalid.timestamp_sample = now_us;
