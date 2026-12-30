@@ -13,6 +13,22 @@
 
 namespace shahbaz::esp32s3 {
 
+/** @brief ESP-IDF portMUX critical section shared safely by task and ISR contexts. */
+class EspIsrCriticalSection final : public platform::IsrCriticalSection {
+public:
+    EspIsrCriticalSection() noexcept = default;
+    EspIsrCriticalSection(const EspIsrCriticalSection&) = delete;
+    EspIsrCriticalSection& operator=(const EspIsrCriticalSection&) = delete;
+
+    void enter() noexcept override;
+    void exit() noexcept override;
+    void enter_from_isr() noexcept override;
+    void exit_from_isr() noexcept override;
+
+private:
+    portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
+};
+
 class EspMutex final : public platform::Mutex {
 public:
     EspMutex() noexcept : handle_(xSemaphoreCreateMutex()) {}
