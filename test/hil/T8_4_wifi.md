@@ -2,12 +2,12 @@
 
 ## Status
 
-**Pending physical validation.** Firmware implementation is under development. Do not mark this form Pass based on Host tests or ESP-IDF compilation.
+**Pending physical validation.** Firmware DTLS backend and Android client software are implemented and Host/ESP-IDF CI is being verified. The backend is not yet started from app_main; secure provisioning and system composition are T8.5 work. Do not mark this form Pass based on Host tests or ESP-IDF compilation.
 
 ## Test prerequisites
 
 - ESP32-S3 board with the physical module marking and flash/PSRAM configuration independently verified.
-- Firmware commit SHA, ESP-IDF version (must be v5.4.4), board revision and antenna configuration recorded.
+- Firmware commit SHA `f70342ba00969d691486c1898d6e7b6e8c3487e9`, ESP-IDF version (must be v5.4.4), board revision and antenna configuration recorded.
 - Android client commit SHA and version recorded. The client must use the same DTLS 1.2 suite, DH group and PSK identity contract.
 - Provision a cryptographically random 32–63 character visible-ASCII passphrase through the approved provisioning path. The exact passphrase must not be committed, logged or copied into test reports. The same bytes must configure WPA2 and DTLS PSK.
 - Test on a bench with propellers removed and motor power physically disconnected. No flight/arm test is part of T8.4.
@@ -19,7 +19,7 @@ The Android CI completed a real localhost handshake between the Bouncy Castle cl
 
 | ID | Scenario | Procedure | Expected result | Result |
 |---|---|---|---|---|
-| H-01 | DTLS 1.2 host loopback | Launch the pinned Mbed TLS UDP server on localhost with RFC 3526 group 14, cookie exchange and the approved PSK identity; connect using the Android Bouncy Castle client. Exchange one application datagram. | Handshake completes with exactly `TLS_DHE_PSK_WITH_AES_128_GCM_SHA256`, DTLS 1.2 and group 14; encrypted application data is received. This verifies cross-library host protocol compatibility only, not ESP32-S3 runtime or Android radio behavior. | **PASS** — Android CI run `52715313800`, client commit `c465953707c4c0f5e29fe7dd988d6ba204c61387` |
+| H-01 | DTLS 1.2 host loopback | Launch the pinned Mbed TLS UDP server on localhost with RFC 3526 group 14, cookie exchange and the approved PSK identity; connect using the Android Bouncy Castle client. Exchange one application datagram. | Handshake completes with exactly `TLS_DHE_PSK_WITH_AES_128_GCM_SHA256`, DTLS 1.2 and group 14; encrypted application data is received. This verifies cross-library host protocol compatibility only, not ESP32-S3 runtime or Android radio behavior. | **PASS** — Android CI run `52717129994`, client commit `2310fb503a5d00b1c4fe227c4f66f62917e31d53` |
 
 ## Functional and security matrix
 
@@ -66,6 +66,6 @@ Send **1,000 timestamped application datagrams at 50 Hz** per test run. Repeat w
 
 ## Current blockers
 
-- Android transport client has been implemented in the official repository (`hrka6761/Shahbaz-Android-Controller`, commit `007315595955a342782b4273c0b539a483490b77`) and its compile/unit/lint/assemble CI passed (run `52713253593`); cross-platform DTLS interoperability against the physical ESP32-S3 is not yet demonstrated.
-- No physical ESP32-S3 + Android HIL run has been executed in this environment.
+- Android transport client has been merged into the official repository (`hrka6761/Shahbaz-Android-Controller`, merge commit `66016cce1eeaa0c23cfa3c001a41d915f9db0ce6`). CI run `52717129994` passed Kotlin compile/unit/lint/assemble and cross-library Host loopback against pinned Espressif Mbed TLS; physical Android↔ESP32-S3 interoperability is not yet demonstrated.
+- Firmware backend head `f70342ba00969d691486c1898d6e7b6e8c3487e9` is under final ESP-IDF/Host CI run `52730676820`; no physical ESP32-S3 + Android HIL run has been executed in this environment.
 - Credential provisioning and final system composition-root/LED integration remain separate integration work.
