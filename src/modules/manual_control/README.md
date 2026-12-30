@@ -9,3 +9,6 @@ After a link-loss interval above three seconds, WifiLink raises `LinkStatus.awai
 ## Host verification
 
 `manual_control_test.cpp` covers deadzone shaping, duplicate and stale commands, stale/future link snapshots, owner identity, axis/throttle bounds, accepted takeover, 50 non-zero commands while takeover remains pending, and monotonic-clock regression. Host tests do not establish end-to-end app-to-controller takeover integration; that remains part of the system integration work in T8.5.
+
+
+The manual-control sequence window is reset when `LinkStatus.control_lease_generation` changes. This makes replay protection session-scoped even when a reconnect reuses the same client ID; `awaiting_takeover` remains a compatibility fallback for Host fixtures without a generation value.
