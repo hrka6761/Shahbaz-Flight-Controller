@@ -13,6 +13,14 @@
 - Test on a bench with propellers removed and motor power physically disconnected. No flight/arm test is part of T8.4.
 - Instrument both clients and ESP32 with synchronized monotonic timestamps, or record the synchronization method and uncertainty. Do not infer one-way latency from RTT/2 unless symmetry is separately justified.
 
+## Host cross-library DTLS loopback prerequisite
+
+The Android CI is adding a real localhost handshake between the Bouncy Castle client and `ssl_server2` built from Espressif Mbed TLS commit `ffb280bb63c78bfec1e1ab55040671768c85c923`, the same Mbed TLS source revision pinned by ESP-IDF v5.4.4.
+
+| ID | Scenario | Procedure | Expected result | Result |
+|---|---|---|---|---|
+| H-01 | DTLS 1.2 host loopback | Launch the pinned Mbed TLS UDP server on localhost with RFC 3526 group 14, cookie exchange and the approved PSK identity; connect using the Android Bouncy Castle client. Exchange one application datagram. | Handshake completes with exactly `TLS_DHE_PSK_WITH_AES_128_GCM_SHA256`, DTLS 1.2 and group 14; encrypted application data is received. This verifies cross-library host protocol compatibility only, not ESP32-S3 runtime or Android radio behavior. | pending CI run |
+
 ## Functional and security matrix
 
 | ID | Scenario | Procedure | Expected result | Result |
