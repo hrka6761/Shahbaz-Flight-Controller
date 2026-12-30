@@ -1,6 +1,12 @@
 idf_component_register(
-    SRCS "app_main.cpp"
-    INCLUDE_DIRS "."
+    SRCS "app_main.cpp" "AppRuntime.cpp"
+    INCLUDE_DIRS
+        "."
+        "../msg"
+        "../src/middleware/uorb/include"
+        "../src/middleware/work_queue/include"
+        "../src/drivers/include"
+        "../src/drivers/lights/include"
     REQUIRES esp32s3_n16r8 esp32s3 esp_hw_support esp_psram heap
         wifi_link)
 
