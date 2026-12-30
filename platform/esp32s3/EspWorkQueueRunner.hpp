@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "EspRtos.hpp"
+#include "esp_task_wdt.h"
 #include "shahbaz/middleware/work_queue/WorkQueue.hpp"
 #include "shahbaz/platform/hrt.hpp"
 
@@ -73,7 +74,15 @@ public:
             }
             return ready;
         }
-        return last_status_.load(std::memory_order_acquire);
+        const platform::RtosStatus start_status =
+            last_status_.load(std::memory_order_acquire);
+        if (start_status != platform::RtosStatus::Ok) {
+            const auto stopped = stopped_.take(config_.startup_timeout_us);
+            if (stopped == platform::RtosStatus::Ok) {
+                task_handle_ = nullptr;
+            }
+        }
+        return start_status;
     }
 
     [[nodiscard]] platform::RtosStatus stop(
@@ -113,6 +122,23 @@ public:
             : 0U;
     }
 
+    [[nodiscard]] std::uint32_t stack_capacity_bytes() const noexcept
+    {
+        return config_.stack_size_bytes;
+    }
+
+    /** @brief Minimum observed free stack as a percentage of configured bytes. */
+    [[nodiscard]] std::uint32_t stack_margin_percent() const noexcept
+    {
+        const std::uint32_t capacity = config_.stack_size_bytes;
+        if (capacity == 0U) {
+            return 0U;
+        }
+        const std::uint64_t free_bytes = stack_high_water_mark_bytes();
+        const std::uint64_t percent = (free_bytes * 100U) / capacity;
+        return static_cast<std::uint32_t>(percent > 100U ? 100U : percent);
+    }
+
 private:
     static void task_entry(void* context)
     {
@@ -120,27 +146,59 @@ private:
         self->wakeup_.set_target(xTaskGetCurrentTaskHandle());
 
         const auto attached = self->queue_.attach_wakeup(self->wakeup_);
-        self->last_status_.store(
+        bool watchdog_registered = false;
+        platform::RtosStatus startup_status =
             attached == middleware::work_queue::WorkQueueStatus::Ok
                 ? platform::RtosStatus::Ok
-                : platform::RtosStatus::ResourceError,
-            std::memory_order_release);
-        if (attached != middleware::work_queue::WorkQueueStatus::Ok) {
+                : platform::RtosStatus::ResourceError;
+
+        if (startup_status == platform::RtosStatus::Ok) {
+            const esp_err_t watchdog_status = esp_task_wdt_add(nullptr);
+            if (watchdog_status == ESP_OK) {
+                watchdog_registered = true;
+            } else {
+                startup_status = platform::RtosStatus::ResourceError;
+                self->running_.store(false, std::memory_order_release);
+            }
+        } else {
             self->running_.store(false, std::memory_order_release);
         }
+
+        self->last_status_.store(startup_status, std::memory_order_release);
         (void)self->ready_.give();
 
-        if (attached == middleware::work_queue::WorkQueueStatus::Ok) {
+        if (startup_status == platform::RtosStatus::Ok) {
             while (self->running_.load(std::memory_order_acquire)) {
                 while (self->running_.load(std::memory_order_acquire) &&
                        self->queue_.run_one(platform::hrt_absolute_time())) {
+                    if (esp_task_wdt_reset() != ESP_OK) {
+                        self->last_status_.store(
+                            platform::RtosStatus::ResourceError,
+                            std::memory_order_release);
+                        self->running_.store(false, std::memory_order_release);
+                        break;
+                    }
                 }
                 if (!self->running_.load(std::memory_order_acquire)) {
                     break;
                 }
+
+                // WorkQueue deadlines are normally short, but a queue with no
+                // scheduled work can otherwise block past the TWDT deadline.
+                // A one-second polling ceiling leaves margin under the 5 s TWDT.
+                if (esp_task_wdt_reset() != ESP_OK) {
+                    self->last_status_.store(
+                        platform::RtosStatus::ResourceError,
+                        std::memory_order_release);
+                    self->running_.store(false, std::memory_order_release);
+                    break;
+                }
+                constexpr std::uint32_t kMaxWaitUs = 1000000U;
                 std::uint32_t notifications = 0U;
-                const auto wait_us =
+                const auto queue_wait_us =
                     self->queue_.wait_timeout_us(platform::hrt_absolute_time());
+                const auto wait_us = queue_wait_us > kMaxWaitUs
+                    ? kMaxWaitUs : queue_wait_us;
                 const auto wait_status = self->wakeup_.wait(wait_us, notifications);
                 if (wait_status != platform::RtosStatus::Ok &&
                     wait_status != platform::RtosStatus::Timeout) {
@@ -148,7 +206,13 @@ private:
                     self->running_.store(false, std::memory_order_release);
                 }
             }
+        }
+
+        if (attached == middleware::work_queue::WorkQueueStatus::Ok) {
             self->queue_.detach_wakeup(self->wakeup_);
+        }
+        if (watchdog_registered) {
+            (void)esp_task_wdt_delete(nullptr);
         }
 
         self->wakeup_.clear_target();
