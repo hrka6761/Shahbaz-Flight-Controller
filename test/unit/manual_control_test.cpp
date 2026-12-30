@@ -116,12 +116,15 @@ TEST(ManualControl, RequiresFreshConsciousTakeoverAfterLongLinkLoss)
     EXPECT_TRUE(control.awaiting_takeover());
 
     LinkStatus good = connected_link(130U);
+    good.awaiting_takeover = true;
+    good.active_client_id = 0U;
     input = command(2U, 120U);
     EXPECT_FALSE(control.process(input, good, 130U, output));
     EXPECT_TRUE(control.awaiting_takeover());
 
+    good.awaiting_takeover = false;
+    good.active_client_id = 7U;
     input = command(3U, 140U);
-    input.takeover_requested = true;
     good.timestamp = 140U;
     EXPECT_TRUE(control.process(input, good, 140U, output));
     EXPECT_TRUE(output.valid);
