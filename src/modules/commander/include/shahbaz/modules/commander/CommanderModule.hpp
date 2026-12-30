@@ -417,8 +417,20 @@ private:
             !fresh_imu(now_us) || !fresh_air(now_us) || !fresh_tof(now_us);
         flags.estimator_failure =
             !fresh_attitude(now_us) || !fresh_position(now_us);
-        flags.link_lost = !fresh_link(now_us) ||
-            !link_sample_.connected || !link_sample_.heartbeat_valid;
+        const FailsafeOutput& failsafe = commander_.failsafe_output();
+        flags.link_lost =
+            failsafe.reason == msg::FailsafeReason::CommunicationsLoss;
+        flags.reason = failsafe.reason;
+        flags.emergency_descent =
+            failsafe.state == FailsafeState::BaroFailureDescend;
+        flags.tof_final_land =
+            failsafe.state == FailsafeState::TofFinalLand && failsafe.tof_used;
+        flags.vertical_speed_setpoint_m_s = flags.emergency_descent
+            ? failsafe.vertical_speed_setpoint
+            : msg::kInvalidFloat;
+        flags.tof_distance_m = flags.tof_final_land
+            ? failsafe.tof_distance_m
+            : msg::kInvalidFloat;
         flags.control_failure =
             (actuator_sample_.valid &&
              actuator_sample_.fault != msg::ActuatorOutputFault::None) ||
