@@ -102,6 +102,9 @@ public:
 
     [[nodiscard]] std::uint32_t stack_high_water_mark_bytes() const noexcept
     {
+        if (!running_.load(std::memory_order_acquire)) {
+            return stack_high_water_mark_bytes_.load(std::memory_order_acquire);
+        }
         const auto task = static_cast<TaskHandle_t>(task_handle_);
         return task != nullptr
             ? static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(task))
@@ -147,6 +150,10 @@ private:
         }
 
         self->wakeup_.clear_target();
+        self->stack_high_water_mark_bytes_.store(
+            static_cast<std::uint32_t>(
+                uxTaskGetStackHighWaterMark(xTaskGetCurrentTaskHandle())),
+            std::memory_order_release);
         (void)self->stopped_.give();
         vTaskDelete(nullptr);
     }
@@ -160,6 +167,7 @@ private:
     platform::TaskHandle task_handle_{nullptr};
     std::atomic<bool> running_{false};
     std::atomic<platform::RtosStatus> last_status_{platform::RtosStatus::Ok};
+    std::atomic<std::uint32_t> stack_high_water_mark_bytes_{0U};
 };
 
 } // namespace shahbaz::esp32s3
