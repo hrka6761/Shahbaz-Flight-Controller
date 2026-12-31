@@ -4,6 +4,8 @@
  */
 #include "AppRuntime.hpp"
 
+#include <cstdint>
+
 #include "esp_log.h"
 #include "esp_psram.h"
 #include "shahbaz/platform/hrt.hpp"
@@ -14,6 +16,8 @@ constexpr char kTag[] = "ShahbazBoot";
 constexpr std::uint32_t kQueueStackBytes = 4096U;
 constexpr std::uint32_t kQueuePriority = 10U;
 constexpr std::uint32_t kStartupTimeoutUs = 1000000U;
+constexpr std::int8_t kSystemCoreId = 0;
+constexpr std::int8_t kRateControlCoreId = 1;
 } // namespace
 
 AppRuntime::AppRuntime() noexcept
@@ -24,17 +28,17 @@ AppRuntime::AppRuntime() noexcept
       comms_queue_(comms_queue_mutex_),
       system_queue_(system_queue_mutex_),
       i2c_runner_(i2c_queue_, rtos_, {
-          "wq_i2c0", kQueueStackBytes, kQueuePriority, -1, kStartupTimeoutUs}),
+          "wq_i2c0", kQueueStackBytes, kQueuePriority, kSystemCoreId, kStartupTimeoutUs}),
       estimator_runner_(estimator_queue_, rtos_, {
-          "wq_estimator", kQueueStackBytes, kQueuePriority, -1, kStartupTimeoutUs}),
+          "wq_estimator", kQueueStackBytes, kQueuePriority, kSystemCoreId, kStartupTimeoutUs}),
       rate_runner_(rate_queue_, rtos_, {
-          "wq_rate", kQueueStackBytes, kQueuePriority, -1, kStartupTimeoutUs}),
+          "wq_rate", kQueueStackBytes, kQueuePriority, kRateControlCoreId, kStartupTimeoutUs}),
       flight_runner_(flight_queue_, rtos_, {
-          "wq_flight", kQueueStackBytes, kQueuePriority, -1, kStartupTimeoutUs}),
+          "wq_flight", kQueueStackBytes, kQueuePriority, kSystemCoreId, kStartupTimeoutUs}),
       comms_runner_(comms_queue_, rtos_, {
-          "wq_comms", 6144U, kQueuePriority, -1, kStartupTimeoutUs}),
+          "wq_comms", 6144U, kQueuePriority, kSystemCoreId, kStartupTimeoutUs}),
       system_runner_(system_queue_, rtos_, {
-          "wq_system", kQueueStackBytes, kQueuePriority, -1, kStartupTimeoutUs}),
+          "wq_system", kQueueStackBytes, kQueuePriority, kSystemCoreId, kStartupTimeoutUs}),
       imu_driver_(i2c_bus_, &gpio_, 12U, drivers::mpu6050::MPU6050::kDefaultAddress,
                    &i2c_isr_critical_),
       barometer_driver_(i2c_bus_),
@@ -102,7 +106,8 @@ AppRuntime::AppRuntime() noexcept
           topics_.vehicle_rates_setpoint, topics_.control_allocator_status,
           topics_.vehicle_land_detected, topics_.actuator_armed,
           topics_.vehicle_control_mode, topics_.vehicle_torque_setpoint,
-          rate_control_config_, &AppRuntime::report_control_failure, this),
+          rate_control_config_, rate_metrics_critical_,
+          &AppRuntime::report_control_failure, this),
       control_allocator_work_item_(
           rate_queue_, &clock_now, nullptr, topics_.vehicle_torque_setpoint,
           topics_.vehicle_thrust_setpoint, topics_.actuator_armed,
@@ -145,6 +150,29 @@ void AppRuntime::report_runtime_metrics() noexcept
         ESP_LOGW(kTag, "Runtime metrics unavailable before application startup");
         return;
     }
+
+    const auto rate_timing = rate_control_module_.timing_snapshot();
+    ESP_LOGI(kTag,
+             "Rate loop: nominal=%u us samples=%u period_valid=%u last_period=%u us "
+             "last_exec=%u us max_jitter=%u us max_exec=%u us overruns=%u "
+             "(period=%u exec=%u) clock_errors=%u",
+             static_cast<unsigned>(rate_timing.nominal_period_us),
+             static_cast<unsigned>(rate_timing.sample_count),
+             static_cast<unsigned>(rate_timing.period_valid ? 1U : 0U),
+             static_cast<unsigned>(rate_timing.last_period_us),
+             static_cast<unsigned>(rate_timing.last_execution_us),
+             static_cast<unsigned>(rate_timing.max_jitter_us),
+             static_cast<unsigned>(rate_timing.max_execution_us),
+             static_cast<unsigned>(rate_timing.overrun_count),
+             static_cast<unsigned>(rate_timing.period_overrun_count),
+             static_cast<unsigned>(rate_timing.execution_overrun_count),
+             static_cast<unsigned>(rate_timing.clock_error_count));
+
+    ESP_LOGI(kTag, "I2C device errors: mpu6050=%u ms5611=%u vl53l0x=%u sht30=%u",
+             static_cast<unsigned>(imu_driver_.error_count()),
+             static_cast<unsigned>(barometer_driver_.error_count()),
+             static_cast<unsigned>(range_driver_.error_count()),
+             static_cast<unsigned>(hygrometer_driver_.error_count()));
 
     CpuLoadSample cpu{};
     if (!runtime_metrics_.capture(cpu)) {

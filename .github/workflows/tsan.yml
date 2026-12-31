@@ -2,9 +2,9 @@ name: Firmware and Middleware CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "task/**"]
   pull_request:
-    branches: [main, task/t8.5-app-main-system-integration]
+    branches: [main, "task/**"]
   workflow_dispatch:
 
 permissions:

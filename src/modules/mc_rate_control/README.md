@@ -35,6 +35,12 @@ zero, held, or fabricated thrust vector from the rate loop could overwrite a
 valid collective command on the shared uORB topic. The control allocator consumes
 the independently published torque and thrust setpoints.
 
+## T9.1 timing instrumentation
+
+`RateControlTiming` records each newly consumed IMU-triggered `Run()` using the monotonic microsecond clock. It uses fixed storage and a dedicated platform critical section for coherent cross-core snapshots. ESP32-S3 uses a FreeRTOS portMUX; Host tests use a mutex-backed fake. The critical section is separate from the I²C ISR lock and is held only while copying or updating the small fixed-size counter set. No C++ atomic implementation or dynamic allocation is required.
+
+The nominal period is 1000 us. Jitter is the maximum absolute deviation of consecutive work-item start intervals from that nominal period. Period overruns count intervals greater than 1000 us; execution overruns count work-item durations greater than 1000 us. The combined overrun counter counts a sample once if either event occurs. Clock regressions invalidate the affected interval and increment the clock-error counter. These measurements are only trustworthy on a correctly configured dual-core target and must be confirmed under the T9.1 physical Wi-Fi stress test.
+
 ## Timing, frames and safety
 
 Rates and angular acceleration use rad/s and rad/s² in body FRD. Torque is

@@ -26,3 +26,16 @@ All module objects and topic storage have static/fixed lifetime. Startup is fail
 Latest verification of the T8.5 software integration: commit `e447d2e6549370a0d67fbdda86b1f7a3c21ae3fd`, GitHub Actions run [52765542747](https://github.com/hrka6761/Shahbaz-Flight-Controller/actions/runs/52765542747): Host ASan/UBSan CTest, Middleware TSan, and ESP-IDF v5.4.4 ESP32-S3 build/verify all **PASS**. Host suite includes the PWM WorkItem and peer-scoped Wi-Fi bridge tests. These checks verify software behavior and target compilation only; they do not flash a board or prove physical HIL behavior.
 
 The hardware acceptance procedure is in `test/hil/T8_5_boot.md`. Until those tests are performed and their logs recorded, T8.5 remains `[!]` even if all CI jobs pass.
+
+## T9.1 rate-loop instrumentation
+
+The RateControl WorkItem records fixed-storage timing data only when it consumes a new IMU sample. The expected period is 1000 us (the configured MPU6050 sample rate). Jitter is the maximum absolute difference between consecutive RateControl Run() start times and that nominal period. A period overrun is a start interval greater than 1000 us; an execution overrun is a Run() duration greater than 1000 us. The combined overrun counter increments once per sample if either condition occurs.
+
+The 10-second supervisor report includes sample count, latest period, maximum jitter, maximum execution time, period/execution/combined overrun counts, monotonic-clock errors, per-core CPU busy time, task stack high-water marks and each sensor driver's I²C error count. These counters are cumulative from boot; use a clean boot for each baseline/stress trial.
+
+The DTLS server remains disabled until secure credential provisioning and T8.4/T8.5 integration are accepted. PWM/ESC remains disabled until measured ESC calibration is approved. T9.1 software tests do not bypass either gate and do not constitute a physical HIL pass.
+
+
+Latest verification on commit `e27c177c1ad681796aeda966844cb6fdd9756cfe` (GitHub Actions run [52747223109](https://github.com/hrka6761/Shahbaz-Flight-Controller/actions/runs/52747223109)): Host ASan/UBSan CTest **409/409 PASS**, Middleware TSan **41/41 PASS**, and ESP-IDF v5.4.4 ESP32-S3 build, output verification and firmware artifact upload **PASS**. These checks verify software compilation and host behavior only; they do not flash a board or prove physical HIL behavior.
+
+The hardware acceptance procedure is in test/hil/T8_5_boot.md. Until those tests are performed and their logs recorded, T8.5 remains [!] even if all CI jobs pass.

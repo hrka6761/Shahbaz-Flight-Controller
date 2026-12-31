@@ -14,6 +14,11 @@ CONFIG_SPIRAM_BOOT_INIT=y
 # Keep PSRAM out of the general malloc() pool; explicit heap_caps allocation only.
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 
+# T9.1 dual-core stress partition: keep radio and IP-stack processing on Core 0.
+# The rate-control WorkQueue is pinned to Core 1 in AppRuntime.
+CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+
 # CPU frequency and FreeRTOS tick rate intentionally remain at ESP-IDF defaults
 # until task rates, CPU load, and timing margins have been measured.
 

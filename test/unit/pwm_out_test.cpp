@@ -8,6 +8,7 @@
 #include "fake_platform.hpp"
 #include "messages.hpp"
 #include "shahbaz/drivers/pwm_out/PwmOut.hpp"
+#include "shahbaz/control_allocation/Allocator.hpp"
 #include "shahbaz/middleware/uorb/Topic.hpp"
 
 namespace {
@@ -15,6 +16,7 @@ namespace {
 using shahbaz::drivers::pwm_out::Config;
 using shahbaz::drivers::pwm_out::PwmOut;
 using shahbaz::drivers::pwm_out::Status;
+using shahbaz::control_allocation::QuadAllocator;
 using shahbaz::middleware::uorb::Topic;
 using shahbaz::middleware::uorb::TopicStatus;
 using shahbaz::platform::PwmStatus;
@@ -114,6 +116,59 @@ struct Fixture final {
 };
 
 } // namespace
+
+TEST(PwmOut, QuadXAllocatorSignsReachFourPwmChannelsAndDisarmImmediately)
+{
+    struct Scenario final {
+        float roll;
+        float pitch;
+        float yaw;
+        std::array<int, 4U> expected_sign;
+    };
+    constexpr std::array<Scenario, 6U> scenarios{{
+        { 0.1F,  0.0F,  0.0F, {{ 1, -1,  1, -1}}}, // roll+
+        {-0.1F,  0.0F,  0.0F, {{-1,  1, -1,  1}}}, // roll-
+        { 0.0F,  0.1F,  0.0F, {{-1, -1,  1,  1}}}, // pitch+
+        { 0.0F, -0.1F,  0.0F, {{ 1,  1, -1, -1}}}, // pitch-
+        { 0.0F,  0.0F,  0.1F, {{ 1, -1, -1,  1}}}, // yaw+
+        { 0.0F,  0.0F, -0.1F, {{-1,  1,  1, -1}}}  // yaw-
+    }};
+
+    QuadAllocator allocator;
+    Fixture fixture;
+    ASSERT_EQ(fixture.output.init(), Status::Ok);
+    auto armed = fixture.armed_state();
+
+    for (const Scenario& scenario : scenarios) {
+        const auto allocation = allocator.allocate({
+            scenario.roll, scenario.pitch, scenario.yaw, 0.5F});
+        ASSERT_TRUE(allocation.valid);
+
+        auto motors = fixture.valid_motors(100U);
+        for (std::size_t motor = 0U; motor < PwmOut::kGpio.size(); ++motor) {
+            motors.control[motor] = allocation.motor[motor];
+        }
+        ASSERT_EQ(fixture.output.update(motors, armed, 101U), Status::Ok);
+
+        for (std::size_t motor = 0U; motor < PwmOut::kGpio.size(); ++motor) {
+            const std::uint8_t gpio = PwmOut::kGpio[motor];
+            if (scenario.expected_sign[motor] > 0) {
+                EXPECT_GT(fixture.pwm.last_pulse[gpio], 1550U);
+            } else {
+                EXPECT_LT(fixture.pwm.last_pulse[gpio], 1550U);
+            }
+        }
+    }
+
+    // Disarm must synchronously drive every configured channel to its
+    // explicitly configured safe pulse (the mock's test value is 900 us).
+    armed.armed = false;
+    const auto last_command = fixture.valid_motors(100U);
+    EXPECT_EQ(fixture.output.update(last_command, armed, 102U), Status::Disarmed);
+    for (const std::uint8_t gpio : PwmOut::kGpio) {
+        EXPECT_EQ(fixture.pwm.last_pulse[gpio], 900U);
+    }
+}
 
 TEST(PwmOut, MapsFourMotorsToWiringGpioAndUsesExplicitConfiguration)
 {
