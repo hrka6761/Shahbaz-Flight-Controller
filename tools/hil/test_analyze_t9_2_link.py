@@ -72,15 +72,15 @@ class T92AnalyzerTest(unittest.TestCase):
         self.assertEqual(-75.0, report["rssi_dbm"]["median"])
         self.assertEqual(0, report["status"]["led_mismatches"])
 
-    def test_missing_clock_calibration_blocks_latency_acceptance(self):
+    def test_missing_clock_calibration_counts_as_failed_probe(self):
         self._write(self.tx, [
             "phone_id,probe_id,app_tx_us,fc_minus_app_offset_us,clock_uncertainty_us",
             "A,1,100000,,",
             "A,2,200000,1000,100",
         ])
         report = self._analyze()
-        self.assertEqual("BLOCKED", report["checks"]["one_way_latency"]["status"])
-        self.assertEqual("BLOCKED", report["overall"])
+        self.assertEqual("FAIL", report["checks"]["one_way_latency"]["status"])
+        self.assertEqual("FAIL", report["overall"])
         self.assertEqual(1, report["probes"]["missing_clock_calibration"])
 
     def test_lost_packets_are_included_in_all_sent_denominator(self):
