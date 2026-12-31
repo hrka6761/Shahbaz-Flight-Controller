@@ -217,6 +217,7 @@ TEST(FlightControlClosedLoopIntegration, RunsEkfFmmPositionAttitudeRateAllocator
     float captured_hold_z = 0.0F;
     bool have_hold_target = false;
     float mean_final_altitude_error = 0.0F;
+    float maximum_final_altitude_error = 0.0F;
     std::uint32_t final_samples = 0U;
     float maximum_attitude_error = 0.0F;
     float maximum_motor_step = 0.0F;
@@ -357,7 +358,10 @@ TEST(FlightControlClosedLoopIntegration, RunsEkfFmmPositionAttitudeRateAllocator
                 maximum_attitude_error, std::fabs(angle));
         }
         if (time_s >= 25.0F && have_hold_target) {
-            mean_final_altitude_error += std::fabs(plant.z_m - captured_hold_z);
+            const float altitude_error = std::fabs(plant.z_m - captured_hold_z);
+            mean_final_altitude_error += altitude_error;
+            maximum_final_altitude_error = std::max(
+                maximum_final_altitude_error, altitude_error);
             ++final_samples;
         }
     }
@@ -367,13 +371,19 @@ TEST(FlightControlClosedLoopIntegration, RunsEkfFmmPositionAttitudeRateAllocator
     mean_final_altitude_error /= static_cast<float>(final_samples);
 
     EXPECT_LT(mean_final_altitude_error, 0.30F);
+    // The last five seconds form the software altitude-hold acceptance window.
+    // This plant simulation is not evidence of a real flight.
+    EXPECT_LT(maximum_final_altitude_error, 0.50F);
     EXPECT_LT(maximum_attitude_error, 0.15F);
+    RecordProperty("altitude_hold_mean_abs_error_m", mean_final_altitude_error);
+    RecordProperty("altitude_hold_peak_abs_error_m", maximum_final_altitude_error);
     EXPECT_LE(maximum_motor_step, 10.0F * kDt + 1.0e-5F);
     EXPECT_TRUE(std::isfinite(plant.z_m));
     EXPECT_TRUE(std::isfinite(plant.vz_m_s));
 
     SUCCEED() << "30 s production-core chain: final-5 s mean altitude error="
-              << mean_final_altitude_error << " m, max attitude magnitude="
+              << mean_final_altitude_error << " m, peak altitude error="
+              << maximum_final_altitude_error << " m, max attitude magnitude="
               << maximum_attitude_error << " rad, max motor step="
               << maximum_motor_step;
 }
