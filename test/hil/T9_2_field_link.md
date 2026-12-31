@@ -1,6 +1,6 @@
 # T9.2 — 50 m Wi-Fi field-link verification (ground, propellers removed)
 
-**Status:** software preparation is in progress; the 50 m field test has not been run. Never fill this record with simulated values or estimates.
+**Status:** software preparation complete for the analyzer, TIMESYNC and Android observer/manual-control client; Android latest-head CI is pending. The 50 m/two-phone physical field test has not been run. Never fill this record with simulated values or estimates.
 
 ## Safety and prerequisites
 
@@ -69,6 +69,12 @@ python tools/hil/analyze_t9_2_link.py \
 ```
 
 The one-way latency target is at most 50 ms for at least 95% of **all transmitted probes**. The analyzer uses the estimated one-way delay plus the recorded clock uncertainty as a conservative upper bound. Lost probes and probes without calibration remain in the denominator and cannot count as successes. The overall result is BLOCKED when essential evidence is entirely absent, FAIL when a measurable acceptance condition is violated, and PASS only when all checks have evidence and pass.
+
+## Android software and control-rate evidence
+
+The Android companion is implemented in [Draft PR #1](https://github.com/hrka6761/Shahbaz-Android-Controller/pull/1). The cross-library DTLS tests against Mbed TLS 3.6.4 passed on Android head `d5e2ffa6d82799a34dbf6fa210cf773c0a43969d` (CI runs `52931658560` and `52931652134`): valid PSK completed DTLS 1.2 and encrypted data exchange; wrong PSK and unknown device identity were rejected. The follow-up manual-control implementation is on a newer head; verify its current CI before accepting the control-rate code.
+
+Manual control is owner-only and requires a separate explicit enable action after the authenticated control lease is accepted. The app sends only MAVLink MANUAL_CONTROL at 20 Hz while heartbeat and ownership remain fresh; it does not send ARM/takeoff/land from the slider panel. Disable sends one neutral-axis/mid-throttle packet to capture altitude, then stops sending. The Android TX probe ID is the extended MAVLink sequence (including Heartbeat/TIMESYNC packets), and `app_tx_us` uses Android elapsed-realtime microseconds. FC `ManualControlInput.seq` and `timestamp_sample` provide the matching receive evidence.
 
 ## Field procedure
 

@@ -40,7 +40,7 @@ The ESP-IDF platform component now contains DtlsServer, which starts WPA2 SoftAP
 
 The backend is composed into `AppRuntime` but deliberately not started from `app_main`: no approved secure credential-provisioning adapter is available yet. An application that has obtained `WifiCredentialsView` from that provisioner may explicitly call `AppRuntime::start_wifi_transport()`. `WifiTelemetryWorkItem` publishes fresh shared sensor/status telemetry through the bounded DTLS TX queue; `WifiLinkTopicBridge` forwards authenticated control/command callbacks to uORB, publishes global link health only for the current controller owner, and sends RSSI/quality only to the matching peer. Observer disconnect cannot clear the owner's link state, and only telemetry frames rejected by the peer queue are retried.
 
-The official Android repository was empty when T9.2 work started; the previously cited Android merge/CI commit IDs could not be verified against that repository and are not valid acceptance evidence. The app is being reconstructed in [Draft PR #1](https://github.com/hrka6761/Shahbaz-Android-Controller/pull/1). Its initial commit adds a validity-aware Compose status screen and unit tests only; it does not yet implement Wi-Fi/DTLS transport. Android radio interoperability and firmware handshake must not be claimed until the transport client and cross-library tests are added and CI passes.
+The official Android repository was empty when T9.2 work started and is being rebuilt in [Draft PR #1](https://github.com/hrka6761/Shahbaz-Android-Controller/pull/1). The Android client now has selected-Wi-Fi binding, DTLS 1.2 PSK pinned to DHE-PSK/AES-128-GCM/SHA-256 and RFC 3526 group 14, MAVLink 2 framing/CRC, Heartbeat/TIMESYNC, validity-aware telemetry, and an owner-only manual-control UI. Interoperability tests against Mbed TLS 3.6.4 have passed: valid PSK performs a DTLS 1.2 handshake and encrypted data exchange; wrong PSK and unknown identity are rejected. This is Host loopback evidence, not physical ESP32-S3 radio acceptance. Manual control is sent only after explicit user enable and only while the peer retains the control lease and fresh heartbeat; the current latest Android commit CI is pending.
 
 ## Time synchronization for measured link latency
 
@@ -54,3 +54,14 @@ shahbaz_wifi_link_core_test covers invalid DTLS-session handles, heartbeat requi
 
 
 Each newly granted control lease increments the monotonic `LinkStatus.control_lease_generation` (zero is reserved for uninitialized/legacy state). Repeated claims by the current owner do not increment it. Consumers use this generation to reset per-session command replay windows even if a reconnect reuses the same client ID or a transient `awaiting_takeover` snapshot is coalesced.
+
+## Android manual-control rate and ownership
+
+The rebuilt Android client exposes roll, pitch, yaw and throttle sliders only while the authenticated DTLS peer is the current control owner. The manual sender is disabled by default and requires a separate explicit user action after the control-claim COMMAND_ACK is accepted and addressed to GCS system 255/component 190. It sends MAVLink `MANUAL_CONTROL` at 20 Hz (50 ms nominal interval) and never sends ARM, takeoff or land from that control panel.
+
+Axis mapping matches `MavlinkMessageMapper::manual_control`: MAVLink x=pitch in [-1000,1000], y=roll in [-1000,1000], r=yaw in [-1000,1000], z=throttle in [0,1000]. The app extends its outbound 8-bit packet sequence across Heartbeat/TIMESYNC/control packets so app TX records can be correlated with `ManualControlInput.seq` on the FC. The UI snapshot callback is rate-limited separately from the 20 Hz manual sender.
+
+On user disable, the app sends one neutral-axis / mid-throttle setpoint while ownership is still fresh, then stops transmitting. The firmware FlightModeManager maps neutral throttle 0.5 to current-altitude hold; after the manual input freshness timeout, stale stick data is not replayed and the controller remains in the documented altitude-hold/failsafe path. If ownership or heartbeat is lost, manual transmission stops immediately without sending stale or cached input.
+
+The app exposes the extended probe ID and Android monotonic TX timestamp for the T9.2 logger. The FC-side `ManualControlInput.timestamp_sample` is the matching receive timestamp; both CSV rows must use the exact same extended sequence as `probe_id`. The 95%/50 ms field target remains unmeasured until the propeller-free two-phone range test is run.
+
