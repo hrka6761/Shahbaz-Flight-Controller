@@ -1,6 +1,6 @@
 # T9.1 — Dual-core propeller-free bench stress record
 
-**Software preparation: COMPLETE. Physical HIL acceptance: NOT RUN / BLOCKED.** CI run [52754255824](https://github.com/hrka6761/Shahbaz-Flight-Controller/actions/runs/52754255824) on commit `4bcc886b684db942d5a6b08141fa1c70023af931` passed Host ASan/UBSan (414/414), Middleware TSan (45/45), and ESP32-S3 ESP-IDF v5.4.4 Build/Verify/Artifact Upload. This confirms software build and Host behavior only; it is not evidence that the physical bench test passed.
+**Software preparation: COMPLETE. Physical HIL acceptance: NOT RUN / BLOCKED.** CI run [52892023852](https://github.com/hrka6761/Shahbaz-Flight-Controller/actions/runs/52892023852) on code commit `132dbf68edcaa3871b38cd11a394605bc9a4d1d5` passed Host ASan/UBSan CTest (427/427), Middleware TSan (45/45), and ESP32-S3 ESP-IDF v5.4.4 Build/Verify/Artifact Upload. The synchronized code retains the latest T8.5 safety gates; this CI validates software behavior and target compilation only, not physical timing or motor outputs.
 
 ## 1. Mandatory prerequisites and safety
 
