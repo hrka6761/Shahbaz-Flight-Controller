@@ -42,10 +42,20 @@ AppRuntime::AppRuntime() noexcept
       imu_driver_(i2c_bus_, &gpio_, 12U, drivers::mpu6050::MPU6050::kDefaultAddress,
                    &i2c_isr_critical_),
       barometer_driver_(i2c_bus_),
-      range_driver_(i2c_bus_, &gpio_, 13U),
+      // GPIO13/XSHUT remains disconnected until the physical breakout wiring is verified.
+      range_driver_(i2c_bus_, nullptr),
       hygrometer_driver_(i2c_bus_),
       status_leds_(gpio_),
       topics_(topic_data_mutex_, topic_callback_mutex_),
+      pwm_output_(pwm_timer_, topics_.actuator_output_status, {}),
+      pwm_output_work_item_(
+          rate_queue_, pwm_output_, topics_, pwm_output_mutex_, &clock_now, nullptr),
+      wifi_topic_bridge_(
+          topics_, &AppRuntime::queue_wifi_peer_telemetry, this),
+      dtls_server_(wifi_link_),
+      wifi_telemetry_work_item_(
+          comms_queue_, &clock_now, nullptr, wifi_telemetry_mutex_, topics_,
+          &AppRuntime::queue_wifi_telemetry, this),
       sensor_ingress_(topics_),
       parameter_registry_(
           parameter_storage_, topics_.parameter_update, parameter_state_mutex_,
@@ -252,7 +262,8 @@ esp_err_t AppRuntime::start() noexcept
         !parameter_state_mutex_.valid() || !parameter_update_mutex_.valid() ||
         !i2c_queue_mutex_.valid() || !estimator_queue_mutex_.valid() ||
         !rate_queue_mutex_.valid() || !flight_queue_mutex_.valid() ||
-        !comms_queue_mutex_.valid() || !system_queue_mutex_.valid()) {
+        !comms_queue_mutex_.valid() || !system_queue_mutex_.valid() ||
+        !wifi_telemetry_mutex_.valid() || !pwm_output_mutex_.valid()) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -309,7 +320,9 @@ esp_err_t AppRuntime::start() noexcept
         return parameter_error;
     }
 
-    const esp_err_t i2c_error = i2c_bus_.init(true);
+    // Do not add the ESP32-S3's weak internal pull-ups on top of unknown module pull-ups.
+    // T8.2 must measure the effective bus resistance/rise-time before selecting pull-up policy.
+    const esp_err_t i2c_error = i2c_bus_.init(false);
     if (i2c_error != ESP_OK) {
         ESP_LOGE(kTag, "I2C bus init failed: %s", esp_err_to_name(i2c_error));
         stop();
@@ -543,6 +556,18 @@ void AppRuntime::stop_sensor_workers() noexcept
 
 void AppRuntime::stop() noexcept
 {
+    const esp_err_t pwm_status = stop_pwm_output();
+    if (pwm_status != ESP_OK) {
+        ESP_LOGE(kTag, "PWM output did not shut down cleanly: %s",
+                 esp_err_to_name(pwm_status));
+        return;
+    }
+    const esp_err_t wifi_status = stop_wifi_transport();
+    if (wifi_status != ESP_OK) {
+        ESP_LOGE(kTag, "Wi-Fi/DTLS transport did not stop cleanly: %s",
+                 esp_err_to_name(wifi_status));
+        return;
+    }
     if (!started_ && started_runner_count_ == 0U) {
         return;
     }
@@ -558,6 +583,127 @@ void AppRuntime::stop() noexcept
     stop_sensor_workers();
     started_ = false;
     platform_ready_ = false;
+}
+
+
+
+esp_err_t AppRuntime::start_pwm_output(
+    const drivers::pwm_out::Config& config,
+    const std::uint64_t armed_state_max_age_us) noexcept
+{
+    if (!started_ || !platform_ready_ || !rate_runner_.running() ||
+        !pwm_output_mutex_.valid() || pwm_output_.initialized() ||
+        pwm_output_work_item_.active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (armed_state_max_age_us == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const auto config_status = pwm_output_.configure(config);
+    if (config_status != drivers::pwm_out::Status::Ok) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const auto init_status = pwm_output_.init();
+    if (init_status != drivers::pwm_out::Status::Ok) {
+        (void)pwm_output_.shutdown(clock_now(nullptr));
+        return ESP_FAIL;
+    }
+
+    const auto work_status = pwm_output_work_item_.start(armed_state_max_age_us);
+    if (work_status != PwmOutWorkItemStatus::Ok) {
+        const auto shutdown_status = pwm_output_.shutdown(clock_now(nullptr));
+        if (shutdown_status != drivers::pwm_out::Status::Ok) {
+            ESP_LOGE(kTag, "PWM output rollback failed after WorkItem startup error");
+        }
+        return ESP_FAIL;
+    }
+
+    ESP_LOGW(kTag,
+             "PWM output enabled with explicit ESC profile; physical motor/propeller safety gates remain the operator's responsibility");
+    return ESP_OK;
+}
+
+esp_err_t AppRuntime::stop_pwm_output() noexcept
+{
+    if (!pwm_output_mutex_.valid()) {
+        return pwm_output_.initialized() ? ESP_FAIL : ESP_OK;
+    }
+
+    const auto status = pwm_output_work_item_.stop();
+    if (status == PwmOutWorkItemStatus::Ok) {
+        return ESP_OK;
+    }
+    ESP_LOGE(kTag, "PWM output shutdown failed (status=%u)",
+             static_cast<unsigned>(status));
+    return ESP_FAIL;
+}
+
+esp_err_t AppRuntime::start_wifi_transport(
+    const platform::WifiCredentialsView& credentials,
+    const std::uint16_t udp_port) noexcept
+{
+    if (!started_ || !platform_ready_ || !comms_runner_.running() ||
+        !wifi_telemetry_mutex_.valid() || dtls_server_.running()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const platform::esp32s3::DtlsServerCallbacks callbacks{
+        &wifi_topic_bridge_,
+        &WifiLinkTopicBridge::publish_manual_control,
+        &WifiLinkTopicBridge::publish_vehicle_command,
+        &WifiLinkTopicBridge::publish_link_status
+    };
+    const esp_err_t server_status =
+        dtls_server_.start(credentials, callbacks, udp_port);
+    if (server_status != ESP_OK) {
+        return server_status;
+    }
+
+    const auto telemetry_status = wifi_telemetry_work_item_.start();
+    if (telemetry_status != middleware::work_queue::WorkQueueStatus::Ok) {
+        const esp_err_t stop_status = dtls_server_.stop();
+        if (stop_status != ESP_OK) {
+            ESP_LOGE(kTag, "DTLS rollback failed after telemetry startup error: %s",
+                     esp_err_to_name(stop_status));
+            return stop_status;
+        }
+        return ESP_FAIL;
+    }
+
+    ESP_LOGI(kTag, "Provisioned WPA2/DTLS transport started on UDP port %u",
+             static_cast<unsigned>(udp_port));
+    return ESP_OK;
+}
+
+esp_err_t AppRuntime::stop_wifi_transport() noexcept
+{
+    if (!wifi_telemetry_mutex_.valid()) {
+        return ESP_OK;
+    }
+    const auto telemetry_status = wifi_telemetry_work_item_.stop();
+    if (telemetry_status != middleware::work_queue::WorkQueueStatus::Ok) {
+        return ESP_FAIL;
+    }
+    return dtls_server_.stop();
+}
+
+bool AppRuntime::queue_wifi_telemetry(
+    void* context, const mavlink_message_t& message) noexcept
+{
+    auto* const runtime = static_cast<AppRuntime*>(context);
+    return runtime != nullptr &&
+        runtime->dtls_server_.broadcast_telemetry(message);
+}
+
+bool AppRuntime::queue_wifi_peer_telemetry(
+    void* context, const std::uint32_t peer_id,
+    const mavlink_message_t& message) noexcept
+{
+    auto* const runtime = static_cast<AppRuntime*>(context);
+    return runtime != nullptr &&
+        runtime->dtls_server_.send_telemetry_to_peer(peer_id, message);
 }
 
 } // namespace shahbaz::app

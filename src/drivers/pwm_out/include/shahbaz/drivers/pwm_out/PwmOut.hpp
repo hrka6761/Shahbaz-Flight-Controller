@@ -23,7 +23,8 @@ enum class Status : std::uint8_t {
     Lockdown,
     InvalidCommand,
     Stale,
-    HardwareError
+    HardwareError,
+    AlreadyInitialized
 };
 
 /**
@@ -60,37 +61,83 @@ public:
     PwmOut(const PwmOut&) = delete;
     PwmOut& operator=(const PwmOut&) = delete;
 
+    [[nodiscard]] Status configure(const Config& config) noexcept
+    {
+        if (initialized_ || has_configured_channels()) {
+            return Status::AlreadyInitialized;
+        }
+        if (!valid_config(config)) {
+            return Status::InvalidConfig;
+        }
+        config_ = config;
+        return Status::Ok;
+    }
+
     [[nodiscard]] Status init() noexcept
     {
-        if (config_.frequency_hz == 0U ||
-            config_.min_us == 0U ||
-            config_.min_us > config_.idle_us ||
-            config_.idle_us > config_.max_us ||
-            config_.disarmed_us < config_.min_us ||
-            config_.disarmed_us > config_.max_us ||
-            config_.max_age_us == 0U ||
-            config_.failsafe_hold_us == 0U) {
+        if (initialized_ || has_configured_channels()) {
+            return Status::AlreadyInitialized;
+        }
+        if (!valid_config(config_)) {
             return Status::InvalidConfig;
         }
 
-        for (const std::uint8_t gpio : kGpio) {
+        for (std::size_t index = 0U; index < kGpio.size(); ++index) {
             if (pwm_.configure_channel(
-                    gpio, config_.frequency_hz, config_.min_us, config_.max_us) !=
-                platform::PwmStatus::Ok) {
-                disable_all();
+                    kGpio[index], config_.frequency_hz,
+                    config_.min_us, config_.max_us) != platform::PwmStatus::Ok) {
+                (void)disable_all();
                 return Status::HardwareError;
             }
+            configured_channels_[index] = true;
         }
 
         if (write_all(config_.disarmed_us) != Status::Ok) {
-            disable_all();
             publish_fault(msg::ActuatorOutputFault::HardwareFailure, kAllChannels, 0U);
+            (void)disable_all();
             return Status::HardwareError;
         }
 
         last_pulses_.fill(config_.disarmed_us);
         initialized_ = true;
         return Status::Ok;
+    }
+
+    /**
+     * @brief Stop output updates, request the calibrated disarmed pulse and disable every channel.
+     *
+     * A failed disable keeps that channel tracked so shutdown can be retried.
+     * AppRuntime must not destroy the platform backend while this returns an error.
+     */
+    [[nodiscard]] Status shutdown(const std::uint64_t now) noexcept
+    {
+        if (!has_configured_channels()) {
+            initialized_ = false;
+            has_valid_command_ = false;
+            fault_active_ = false;
+            return Status::Ok;
+        }
+
+        Status safe_status = Status::Ok;
+        if (initialized_) {
+            const Status result = write_safe_state(Status::Disarmed, now);
+            if (result != Status::Disarmed) {
+                safe_status = Status::HardwareError;
+            }
+        }
+
+        const bool all_disabled = disable_all();
+        initialized_ = false;
+        has_valid_command_ = false;
+        last_command_sample_ = 0U;
+        fault_active_ = false;
+        fault_started_at_ = 0U;
+
+        if (!all_disabled) {
+            publish_fault(msg::ActuatorOutputFault::HardwareFailure, kAllChannels, now);
+            return Status::HardwareError;
+        }
+        return safe_status;
     }
 
     /**
@@ -221,6 +268,28 @@ public:
     }
 
 private:
+    [[nodiscard]] static bool valid_config(const Config& config) noexcept
+    {
+        return config.frequency_hz != 0U &&
+            config.min_us != 0U &&
+            config.min_us <= config.idle_us &&
+            config.idle_us <= config.max_us &&
+            config.disarmed_us >= config.min_us &&
+            config.disarmed_us <= config.max_us &&
+            config.max_age_us != 0U &&
+            config.failsafe_hold_us != 0U;
+    }
+
+    [[nodiscard]] bool has_configured_channels() const noexcept
+    {
+        for (const bool configured : configured_channels_) {
+            if (configured) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     [[nodiscard]] Status validate(
         const msg::ActuatorMotors& motors,
         const std::uint64_t now) const noexcept
@@ -276,11 +345,23 @@ private:
         return result;
     }
 
-    void disable_all() noexcept
+    [[nodiscard]] bool disable_all() noexcept
     {
-        for (const std::uint8_t gpio : kGpio) {
-            (void)pwm_.disable_channel(gpio);
+        bool all_disabled = true;
+        for (std::size_t index = 0U; index < kGpio.size(); ++index) {
+            // Attempt every output after a partial configuration failure. A
+            // backend may have partially configured a channel before returning
+            // an error; NotInitialized means there is no active channel to stop.
+            const platform::PwmStatus status = pwm_.disable_channel(kGpio[index]);
+            if (status == platform::PwmStatus::Ok ||
+                status == platform::PwmStatus::NotInitialized) {
+                configured_channels_[index] = false;
+            } else {
+                configured_channels_[index] = true;
+                all_disabled = false;
+            }
         }
+        return all_disabled;
     }
 
     void publish_fault(
@@ -320,6 +401,7 @@ private:
     platform::PwmTimer& pwm_;
     FaultTopic& fault_topic_;
     Config config_;
+    std::array<bool, 4U> configured_channels_{};
     std::array<std::uint16_t, 4U> last_pulses_{};
     std::uint64_t fault_started_at_{0U};
     std::uint64_t last_command_sample_{0U};
