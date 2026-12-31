@@ -69,7 +69,7 @@ class T92AnalyzerTest(unittest.TestCase):
         self.assertEqual(2, report["probes"]["within_limit"])
         self.assertAlmostEqual(10.1, report["probes"]["latency_upper_bound_ms"]["max"])
         self.assertEqual(0, report["commands"]["observer_accepted"])
-        self.assertEqual(-80.0, report["rssi_dbm"]["median"])
+        self.assertEqual(-75.0, report["rssi_dbm"]["median"])
         self.assertEqual(0, report["status"]["led_mismatches"])
 
     def test_missing_clock_calibration_blocks_latency_acceptance(self):

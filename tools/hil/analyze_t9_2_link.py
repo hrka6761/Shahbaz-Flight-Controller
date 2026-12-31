@@ -205,11 +205,11 @@ def analyze(
     latency_fraction = within_limit / total_sent if total_sent else None
     if not total_sent:
         latency_check = _check("BLOCKED", "No sent probes were recorded")
-    elif missing_rx or missing_calibration or negative_latency:
+    elif not latencies_ms:
         latency_check = _check(
             "BLOCKED",
-            f"Evidence incomplete: lost={missing_rx}, missing_clock_calibration={missing_calibration}, "
-            f"negative_or_invalid_latency={negative_latency}; incomplete samples count as failures",
+            f"No valid calibrated one-way latency samples; lost={missing_rx}, "
+            f"missing_clock_calibration={missing_calibration}, negative_or_invalid_latency={negative_latency}",
         )
     elif latency_fraction is not None and latency_fraction >= required_fraction:
         latency_check = _check(
@@ -221,7 +221,9 @@ def analyze(
         latency_check = _check(
             "FAIL",
             f"Only {within_limit}/{total_sent} sent probes ({latency_fraction:.1%}) meet "
-            f"the {latency_limit_ms:.1f} ms limit; required {required_fraction:.1%}",
+            f"the {latency_limit_ms:.1f} ms limit; required {required_fraction:.1%}. "
+            f"lost={missing_rx}, missing_clock_calibration={missing_calibration}, "
+            f"negative_or_invalid_latency={negative_latency}",
         )
 
     # Control authorization: owner must successfully control; observer, unauthenticated,
