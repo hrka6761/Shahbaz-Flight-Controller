@@ -338,6 +338,78 @@ TEST(CommanderFailsafe, LandAfterTimeoutRemainsLatchedUntilDisarm)
     EXPECT_EQ(failsafe.state(), FailsafeState::Normal);
 }
 
+TEST(CommanderFailsafe, HeartbeatLossUsesStrictThreeSecondBoundaryAndMonotonicHoldClock)
+{
+    FailsafeMachine failsafe;
+    FailsafeInput input{};
+    input.last_heartbeat = 1'000'000U;
+    input.heartbeat_valid = false;
+    input.now = input.last_heartbeat + FailsafeMachine::kCommsLossTimeoutUs;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::Normal);
+
+    ++input.now;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+    const auto hold_start = failsafe.hold_start();
+    EXPECT_EQ(hold_start, input.now);
+
+    // A backwards clock observation must not shorten the hold or trigger landing.
+    input.now = hold_start - 1U;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+    EXPECT_EQ(failsafe.hold_start(), hold_start);
+
+    input.now = hold_start + FailsafeMachine::kLandingDelayUs - 1U;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+    ++input.now;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::LandAfterTimeout);
+}
+
+TEST(CommanderFailsafe, RecoveryCannotProceedWithoutFreshHeartbeat)
+{
+    FailsafeMachine failsafe;
+    FailsafeInput input{};
+    input.now = FailsafeMachine::kCommsLossTimeoutUs + 1U;
+    ASSERT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+
+    input.now += 10'000U;
+    input.heartbeat_valid = false;
+    input.takeover = true;
+    input.fresh_command = true;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+
+    input.heartbeat_valid = true;
+    input.takeover = false;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+
+    input.takeover = true;
+    input.fresh_command = false;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::CommsLostHold);
+
+    input.fresh_command = true;
+    EXPECT_EQ(failsafe.update(input).state, FailsafeState::Normal);
+}
+
+TEST(Commander, LandingRequiresFreshConfirmedLandDetectorSample)
+{
+    Commander commander;
+    ASSERT_TRUE(commander.arm(healthy_result(), 10U));
+    ASSERT_TRUE(commander.request_auto_land(true));
+
+    FailsafeInput input{};
+    input.now = 20U;
+    input.landed = true;
+    input.land_detected_valid = false;
+    commander.tick(input);
+    EXPECT_TRUE(commander.armed().armed);
+    EXPECT_EQ(commander.status().nav_state, shahbaz::msg::NavState::Landing);
+
+    input.now = 21U;
+    input.land_detected_valid = true;
+    commander.tick(input);
+    EXPECT_FALSE(commander.armed().armed);
+    EXPECT_EQ(commander.status().arming_state, shahbaz::msg::ArmingState::Disarmed);
+    EXPECT_EQ(commander.failsafe_state(), FailsafeState::Normal);
+}
+
 TEST(Commander, DisarmedVehicleDoesNotEnterFlightFailsafe)
 {
     Commander commander;
