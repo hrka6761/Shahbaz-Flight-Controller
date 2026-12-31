@@ -40,7 +40,13 @@ The ESP-IDF platform component now contains DtlsServer, which starts WPA2 SoftAP
 
 The backend is composed into `AppRuntime` but deliberately not started from `app_main`: no approved secure credential-provisioning adapter is available yet. An application that has obtained `WifiCredentialsView` from that provisioner may explicitly call `AppRuntime::start_wifi_transport()`. `WifiTelemetryWorkItem` publishes fresh shared sensor/status telemetry through the bounded DTLS TX queue; `WifiLinkTopicBridge` forwards authenticated control/command callbacks to uORB, publishes global link health only for the current controller owner, and sends RSSI/quality only to the matching peer. Observer disconnect cannot clear the owner's link state, and only telemetry frames rejected by the peer queue are retried.
 
-The Android transport client is merged in `hrka6761/Shahbaz-Android-Controller` (merge commit `66016cce1eeaa0c23cfa3c001a41d915f9db0ce6`, client head `2310fb503a5d00b1c4fe227c4f66f62917e31d53`). CI run `52717129994` passed Kotlin compile/unit/lint/assemble and Host cross-library DTLS 1.2 handshake plus encrypted application-data exchange against the pinned Espressif Mbed TLS server. Firmware software integration CI run `52765542747` also passed Host ASan/UBSan, TSan and ESP-IDF v5.4.4 build. These checks do not prove physical ESP32-S3/Android radio interoperability, measured RSSI, runtime Wi-Fi, field range or latency. The HIL procedure remains mandatory before T8.4 can pass.
+The official Android repository was empty when T9.2 work started and is being rebuilt in [Draft PR #1](https://github.com/hrka6761/Shahbaz-Android-Controller/pull/1). The Android client now has selected-Wi-Fi binding, DTLS 1.2 PSK pinned to DHE-PSK/AES-128-GCM/SHA-256 and RFC 3526 group 14, MAVLink 2 framing/CRC, Heartbeat/TIMESYNC, validity-aware telemetry, and an owner-only manual-control UI. Interoperability tests against Mbed TLS 3.6.4 have passed: valid PSK performs a DTLS 1.2 handshake and encrypted data exchange; wrong PSK and unknown identity are rejected. This is Host loopback evidence, not physical ESP32-S3 radio acceptance. Manual control is sent only after explicit user enable and only while the peer retains the control lease and fresh heartbeat; the current latest Android commit CI is pending.
+
+## Time synchronization for measured link latency
+
+Authenticated peers may send MAVLink 2 TIMESYNC requests before claiming control. The request must have `tc1 == 0`, a positive `ts1`, and a target system/component of either zero or the configured Flight Controller identity. The FC responds through the same authenticated peer only, mirrors `ts1`, targets the requesting MAVLink source IDs, and reports the receive-side monotonic time in `tc1`. MAVLink defines these timestamps in nanoseconds; the FC monotonic source is microseconds and is converted with overflow checking. Responses and requests for other targets are ignored. This supports app/FC clock-offset estimation; it does not itself prove 50 ms field latency. See the [MAVLink TIMESYNC protocol](https://mavlink.io/en/services/timesync.html).
+
+The accepted MANUAL_CONTROL topic carries the per-peer extended MAVLink sequence and the FC receive timestamp. The HIL logger must correlate the app's outbound extended sequence with that accepted topic sample. The Python T9.2 evidence analyzer requires the clock offset and uncertainty to be present for each latency calculation; it counts every sent probe, including losses, in the 95% denominator.
 
 ## Verification
 
@@ -48,3 +54,17 @@ shahbaz_wifi_link_core_test covers invalid DTLS-session handles, heartbeat requi
 
 
 Each newly granted control lease increments the monotonic `LinkStatus.control_lease_generation` (zero is reserved for uninitialized/legacy state). Repeated claims by the current owner do not increment it. Consumers use this generation to reset per-session command replay windows even if a reconnect reuses the same client ID or a transient `awaiting_takeover` snapshot is coalesced.
+
+## Android manual-control rate and ownership
+
+The rebuilt Android client exposes roll, pitch, yaw and throttle sliders only while the authenticated DTLS peer is the current control owner. The manual sender is disabled by default and requires a separate explicit user action after the control-claim COMMAND_ACK is accepted and addressed to GCS system 255/component 190. It sends MAVLink `MANUAL_CONTROL` at 20 Hz (50 ms nominal interval) and never sends ARM, takeoff or land from that control panel.
+
+Axis mapping matches `MavlinkMessageMapper::manual_control`: MAVLink x=pitch in [-1000,1000], y=roll in [-1000,1000], r=yaw in [-1000,1000], z=throttle in [0,1000]. The app extends its outbound 8-bit packet sequence across Heartbeat/TIMESYNC/control packets so app TX records can be correlated with `ManualControlInput.seq` on the FC. The UI snapshot callback is rate-limited separately from the 20 Hz manual sender.
+
+On user disable, the app sends one neutral-axis / mid-throttle setpoint while ownership is still fresh, then stops transmitting. The firmware FlightModeManager maps neutral throttle 0.5 to current-altitude hold; after the manual input freshness timeout, stale stick data is not replayed and the controller remains in the documented altitude-hold/failsafe path. If ownership or heartbeat is lost, manual transmission stops immediately without sending stale or cached input.
+
+The app exposes the extended probe ID and Android monotonic TX timestamp for the T9.2 logger. The FC-side `ManualControlInput.timestamp_sample` is the matching receive timestamp; both CSV rows must use the exact same extended sequence as `probe_id`. The 95%/50 ms field target remains unmeasured until the propeller-free two-phone range test is run.
+
+## TX CSV evidence export
+
+The Android companion stores raw manual-control transmit evidence in its private app files directory as `t9_2_app_tx.csv`. Export it from the connected test phone with `adb shell run-as com.shahbaz.controller cat files/t9_2_app_tx.csv > app_tx.csv`. The Android client records the extended MAVLink sequence as `probe_id`, Android monotonic TX time in microseconds, and only a TIMESYNC calibration no older than 3 seconds. The FC receive logger must independently record the exact same `ManualControlInput.seq` and FC `timestamp_sample`; pair rows only by sequence, never by row order or nearest time. The analyzer's all-sent denominator includes every TX row.

@@ -97,6 +97,19 @@ WireFrame make_land_command()
     return serialize(message);
 }
 
+WireFrame make_timesync(
+    const std::int64_t tc1,
+    const std::int64_t ts1,
+    const std::uint8_t target_system = 0U,
+    const std::uint8_t target_component = 0U)
+{
+    mavlink_message_t message{};
+    (void)mavlink_msg_timesync_pack(
+        255U, MAV_COMP_ID_MISSIONPLANNER, &message,
+        tc1, ts1, target_system, target_component);
+    return serialize(message);
+}
+
 struct Capture final {
     std::array<shahbaz::msg::ManualControlInput, 8U> manual{};
     std::array<shahbaz::msg::VehicleCommand, 8U> commands{};
@@ -105,6 +118,9 @@ struct Capture final {
     std::array<std::uint32_t, 8U> telemetry_peers{};
     std::array<std::uint32_t, 8U> telemetry_message_ids{};
     std::array<float, 8U> telemetry_float_values{};
+    std::array<mavlink_timesync_t, 8U> timesync_responses{};
+    std::array<std::uint32_t, 8U> timesync_peers{};
+    std::size_t timesync_count{0U};
     std::array<shahbaz::msg::LinkStatus, 8U> links{};
     std::array<std::uint32_t, 8U> link_peers{};
     std::size_t manual_count{0U};
@@ -148,6 +164,16 @@ void send_mavlink(void* context, const std::uint32_t peer_id,
             &message, &capture.acknowledgements[capture.ack_count]);
         capture.ack_peers[capture.ack_count] = peer_id;
         ++capture.ack_count;
+        return;
+    }
+    if (message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
+        if (capture.timesync_count >= capture.timesync_responses.size()) {
+            return;
+        }
+        mavlink_msg_timesync_decode(
+            &message, &capture.timesync_responses[capture.timesync_count]);
+        capture.timesync_peers[capture.timesync_count] = peer_id;
+        ++capture.timesync_count;
         return;
     }
     if (capture.telemetry_count < capture.telemetry_peers.size()) {
@@ -413,6 +439,45 @@ TEST(WifiLink, DoesNotTreatUncalibratedRssiAsGood)
     EXPECT_EQ(status.active_client_id, 0U);
 }
 
+
+TEST(WifiLink, RepliesToTimesyncOnlyToTheAuthenticatedPeer)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+    const auto request = make_timesync(0, 9876543210LL);
+
+    // TIMESYNC is allowed before a control lease or GCS heartbeat exists.
+    receive(link, 10U, request, 1000000U, callbacks);
+    receive(link, 20U, request, 1500000U, callbacks);
+
+    ASSERT_EQ(capture.timesync_count, 2U);
+    EXPECT_EQ(capture.timesync_peers[0U], 10U);
+    EXPECT_EQ(capture.timesync_peers[1U], 20U);
+    EXPECT_EQ(capture.timesync_responses[0U].tc1, 1000000000LL);
+    EXPECT_EQ(capture.timesync_responses[0U].ts1, 9876543210LL);
+    EXPECT_EQ(capture.timesync_responses[0U].target_system, 255U);
+    EXPECT_EQ(capture.timesync_responses[0U].target_component,
+              MAV_COMP_ID_MISSIONPLANNER);
+    EXPECT_EQ(capture.timesync_responses[1U].tc1, 1500000000LL);
+    EXPECT_EQ(capture.timesync_responses[1U].ts1, 9876543210LL);
+    EXPECT_EQ(link.owner_peer_id(), 0U);
+    EXPECT_EQ(capture.manual_count, 0U);
+    EXPECT_EQ(capture.command_count, 0U);
+}
+
+TEST(WifiLink, IgnoresTimesyncResponsesAndRequestsForOtherTargets)
+{
+    auto link = make_link();
+    Capture capture{};
+    const auto callbacks = callbacks_for(capture);
+
+    receive(link, 10U, make_timesync(123LL, 9876543210LL), 1000000U, callbacks);
+    receive(link, 10U, make_timesync(0LL, 9876543210LL, 2U, 1U),
+            1000100U, callbacks);
+
+    EXPECT_EQ(capture.timesync_count, 0U);
+}
 
 TEST(WifiLink, BroadcastsTelemetryOnlyToPeersWithFreshHeartbeat)
 {
