@@ -455,6 +455,13 @@ private:
             return;
         }
 
+        // TIMESYNC is transport-scoped and safe before control ownership. The
+        // response is sent only to the authenticated DTLS peer that asked.
+        if (message.msgid == MAVLINK_MSG_ID_TIMESYNC) {
+            handle_timesync(peer.peer_id, message, now_us, callbacks);
+            return;
+        }
+
         // COMMAND_LONG is acknowledged even before a fresh heartbeat exists,
         // but no control action is accepted until that heartbeat is fresh.
         if (message.msgid == MAVLINK_MSG_ID_COMMAND_LONG) {
@@ -580,6 +587,44 @@ private:
         default:
             return MAV_RESULT_DENIED;
         }
+    }
+
+    void handle_timesync(
+        const std::uint32_t peer_id,
+        const mavlink_message_t& request,
+        const std::uint64_t now_us,
+        const WifiLinkCallbacks& callbacks) const noexcept
+    {
+        if (peer_id == 0U || now_us == 0U ||
+            callbacks.send_mavlink == nullptr ||
+            now_us > static_cast<std::uint64_t>(
+                std::numeric_limits<std::int64_t>::max() / 1000)) {
+            return;
+        }
+
+        mavlink_timesync_t wire{};
+        mavlink_msg_timesync_decode(&request, &wire);
+
+        // A response (tc1 != 0), empty timestamp, or request addressed to
+        // another system/component must not trigger another response.
+        if (wire.tc1 != 0 || wire.ts1 <= 0 ||
+            (wire.target_system != 0U &&
+             wire.target_system != config_.target.system_id) ||
+            (wire.target_component != 0U &&
+             wire.target_component != config_.target.component_id)) {
+            return;
+        }
+
+        // MAVLink TIMESYNC timestamps are nanoseconds. Runtime monotonic time
+        // is microseconds, so convert with an explicit overflow guard above.
+        const auto controller_time_ns =
+            static_cast<std::int64_t>(now_us * 1000U);
+        mavlink_message_t response{};
+        (void)mavlink_msg_timesync_pack(
+            config_.target.system_id, config_.target.component_id,
+            &response, controller_time_ns, wire.ts1,
+            request.sysid, request.compid);
+        callbacks.send_mavlink(callbacks.context, peer_id, response);
     }
 
     void send_ack(
