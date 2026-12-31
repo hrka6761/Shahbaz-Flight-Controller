@@ -57,6 +57,18 @@ sample_us,phone_id,connected,heartbeat_valid,green_led,red_led_mode,signal_quali
 
 The LED expectation follows the Wiring/Status LED contract: valid connected heartbeat = green ON/red OFF; otherwise green OFF/red `BLINK_500MS`. Record `red_led_mode=OFF` or `BLINK_500MS` exactly. Use `signal_quality=GOOD|WEAK|CRITICAL|UNKNOWN`; invalid sensor samples must have `sensor_value_displayed_live=false`.
 
+## Exporting the Android TX evidence
+
+The Android app stores the current session's raw TX evidence in its private app files directory as `t9_2_app_tx.csv`. While the app is connected, export the file from the test phone using:
+
+```bash
+adb shell run-as com.shahbaz.controller cat files/t9_2_app_tx.csv > app_tx.csv
+```
+
+Use the UI field "phone ID" as `A` for the owner phone and `B` for the observer/competing phone. Preserve a separate copy of each phone's CSV. The app records the extended MAVLink TX sequence, Android elapsed-realtime microseconds, and only a TIMESYNC offset/uncertainty sample no older than 3 seconds. Blank clock fields are intentional and must remain blank.
+
+The FC-side `fc_rx.csv` must be captured independently from the accepted `ManualControlInput` topic/log: `phone_id`, the exact matching extended `probe_id`/sequence, and FC monotonic `timestamp_sample` in microseconds. Do not pair samples by row order or nearest timestamp; correlate only by the exact sequence ID. A TX row without a corresponding RX row is packet loss and remains in the all-sent denominator.
+
 ## Run the analyzer
 
 ```bash

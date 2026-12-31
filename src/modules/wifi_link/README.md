@@ -65,3 +65,6 @@ On user disable, the app sends one neutral-axis / mid-throttle setpoint while ow
 
 The app exposes the extended probe ID and Android monotonic TX timestamp for the T9.2 logger. The FC-side `ManualControlInput.timestamp_sample` is the matching receive timestamp; both CSV rows must use the exact same extended sequence as `probe_id`. The 95%/50 ms field target remains unmeasured until the propeller-free two-phone range test is run.
 
+## TX CSV evidence export
+
+The Android companion stores raw manual-control transmit evidence in its private app files directory as `t9_2_app_tx.csv`. Export it from the connected test phone with `adb shell run-as com.shahbaz.controller cat files/t9_2_app_tx.csv > app_tx.csv`. The Android client records the extended MAVLink sequence as `probe_id`, Android monotonic TX time in microseconds, and only a TIMESYNC calibration no older than 3 seconds. The FC receive logger must independently record the exact same `ManualControlInput.seq` and FC `timestamp_sample`; pair rows only by sequence, never by row order or nearest time. The analyzer's all-sent denominator includes every TX row.
